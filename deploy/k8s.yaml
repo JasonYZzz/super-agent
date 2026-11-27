@@ -1,0 +1,64 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agentscope-workspaces
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: workspace
+  namespace: agentscope-workspaces
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: harness
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: harness-api
+  namespace: harness
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: workspace-manager
+  namespace: agentscope-workspaces
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["get", "create"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: harness-api
+  namespace: agentscope-workspaces
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: workspace-manager
+subjects:
+  - kind: ServiceAccount
+    name: harness-api
+    namespace: harness
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: harness-config
+  namespace: harness
+data:
+  HARNESS_ENVIRONMENT: production
+  HARNESS_WORKSPACE: k8s
+  HARNESS_SCHEDULER: "false"
+  HARNESS_SANDBOX_NAMESPACE: agentscope-workspaces
+  HARNESS_SANDBOX_SERVICE_ACCOUNT: workspace

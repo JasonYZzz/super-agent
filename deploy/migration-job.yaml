@@ -1,0 +1,18 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: harness-migrate-skill-archive
+  namespace: harness
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: super-agent-harness:0.1.0
+          command: ["python", "-m", "super_agent.migrate"]
+          envFrom:
+            - configMapRef: {name: harness-config}
+            - secretRef: {name: harness-connections}

@@ -1,0 +1,261 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { ChevronRight, CircleAlert, Clock3, LoaderCircle, Square } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+
+import { assistantScope, budgetShare, runApi, runLabel, terminal, type Run } from '@/api/runs';
+import { TimelineStage } from '@/components/chat/TimelineStage';
+import { useTranslation } from '@/i18n/useI18n';
+
+const waitingReasons = [
+	'approval',
+	'budget',
+	'consent',
+	'credential',
+	'domain',
+	'file',
+	'input',
+	'model',
+	'outline',
+	'stalled',
+];
+const reportPhases = ['prepare', 'engine', 'publication', 'published'];
+
+// The server logs run-state transitions, not tool work: label them as system
+// events instead of guessing a stage from the prose.
+const eventStage = (state: string) => (state === 'succeeded' ? 'done' : 'system');
+
+export function RunActivity({
+	run,
+	actions,
+	error,
+	dialogue,
+}: {
+	run: Run;
+	actions?: ReactNode;
+	error?: string;
+	dialogue?: ReactNode;
+}) {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	const { id, version, state, reason, result, progress } = run;
+	// Once the run reaches a terminal state the record folds away: the answer
+	// owns the screen, and expanding stays a deliberate audit action.
+	useEffect(() => {
+		if (terminal(state)) setOpen(false);
+	}, [state]);
+	const consentRecorded =
+		state === 'waiting_user' && reason === 'consent' && run.detail === '已记录本次远程授权';
+	const needsAttention =
+		(state === 'waiting_user' && !consentRecorded) || state === 'waiting_reconciliation';
+	const heading = consentRecorded
+		? t('run.consentRecorded')
+		: state === 'waiting_user'
+			? reason && waitingReasons.includes(reason)
+				? t(`run.waiting.${reason}`)
+				: runLabel(run, t)
+			: state === 'waiting_job'
+				? progress?.phase && reportPhases.includes(progress.phase)
+					? t(`run.phases.${progress.phase}`)
+					: (run.detail || runLabel(run, t))
+				: runLabel(run, t);
+	const Icon =
+		{
+			failed: CircleAlert,
+			canceled: Square,
+		}[state] ??
+		(needsAttention || state === 'retry_wait' || state === 'queued' ? Clock3 : LoaderCircle);
+	const count = progress?.embedded;
+	const total = progress?.total;
+	// Spending is visible before the budget runs out, not only once it has.
+	const share = budgetShare(run);
+	const spent = share !== null && run.tokens > 0 ? Math.round(share * 100) : null;
+	const embedding =
+		state === 'waiting_job' &&
+		(!progress?.phase || progress.phase === 'engine') &&
+		count != null &&
+		total != null &&
+		total > 0 &&
+		count >= 0 &&
+		count <= total;
+	const history = useQuery({
+		queryKey: ['assistant-events', ...assistantScope(), id, version],
+		enabled: open,
+		placeholderData: keepPreviousData,
+		queryFn: async () => {
+			const items = await runApi.events(id);
+			while (items.length && items[items.length - 1].seq < version) {
+				const next = await runApi.events(id, items[items.length - 1].seq);
+				if (!next.length) break;
+				items.push(...next);
+			}
+			return items.filter(
+				(event, index) => event.detail && event.detail !== items[index - 1]?.detail,
+			);
+		},
+	});
+	const showDetail =
+		Boolean(run.detail) &&
+		run.detail !== heading &&
+		state !== 'waiting_job' &&
+		!(state === 'waiting_user' && ['consent', 'credential'].includes(reason ?? ''));
+	return (
+		<div className="min-w-0 text-sm">
+			{result ? null : (
+				<div className="grid gap-3 px-0 py-3">
+					<div className="flex items-start gap-2.5">
+						<Icon
+							aria-hidden="true"
+							className={`mt-0.5 size-4 shrink-0 ${
+								state === 'failed'
+									? 'text-destructive'
+									: needsAttention
+										? 'text-semantic-warning'
+										: Icon === LoaderCircle
+											? 'text-muted-foreground motion-safe:animate-spin'
+											: 'text-muted-foreground'
+							}`}
+						/>
+						<div className="min-w-0" role="status">
+							<p className="font-medium">{heading}</p>
+							{showDetail && (
+								<p className="mt-1 wrap-anywhere leading-relaxed text-muted-foreground">
+									{run.detail}
+								</p>
+							)}
+						</div>
+					</div>
+					{spent !== null && (
+						<div className="grid gap-2">
+							<div
+								className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs"
+								role="status"
+							>
+								<span id={`${id}-budget-label`}>{t('run.budgetLabel')}</span>
+								<span
+									className="font-mono tabular-nums text-muted-foreground"
+									title={t('run.budgetTooltip')}
+								>
+									{spent}% · {run.tokens.toLocaleString()} /{' '}
+									{run.limits?.tokens?.toLocaleString()}
+								</span>
+							</div>
+							<progress
+								aria-labelledby={`${id}-budget-label`}
+								value={spent}
+								max={100}
+								className="h-1.5 w-full overflow-hidden rounded-full bg-muted accent-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary"
+							/>
+						</div>
+					)}
+					{embedding && (
+						<div className="grid gap-2">
+							<div
+								className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs"
+								role="status"
+							>
+								<span id={`${id}-embedding-label`}>{t('run.embeddingLabel')}</span>
+								<span className="tabular-nums text-muted-foreground">
+									{t('run.embeddingCount', {
+										done: count.toLocaleString(),
+										total: total.toLocaleString(),
+									})}
+								</span>
+							</div>
+							<progress
+								aria-labelledby={`${id}-embedding-label`}
+								value={count}
+								max={total}
+								className="h-1.5 w-full overflow-hidden rounded-full bg-muted accent-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary"
+							/>
+						</div>
+					)}
+					{actions}
+					{error && (
+						<p role="alert" className="wrap-anywhere text-sm text-destructive">
+							{error}
+						</p>
+					)}
+				</div>
+			)}
+			<details
+				className={`group/activity ${result ? '' : 'border-t'}`}
+				open={open}
+				onToggle={(event) => setOpen(event.currentTarget.open)}
+			>
+				<summary className="flex min-h-8 cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 px-0 py-1.5 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+					<ChevronRight
+						aria-hidden="true"
+						className="size-3.5 shrink-0 motion-safe:transition-transform group-open/activity:rotate-90"
+					/>
+					<TimelineStage stage={state === 'succeeded' ? 'done' : 'thinking'} />
+					<span className="font-medium">{t('run.record')}</span>
+					{progress?.rows != null && (
+						<span title={t('run.precheckTooltip')}>
+							{t('run.precheck', { count: progress.rows.toLocaleString() })}
+						</span>
+					)}
+					{run.round > 0 && (
+						<span className="tabular-nums" title={t('run.roundTooltip')}>
+							{t('run.rounds', { count: run.round })}
+						</span>
+					)}
+					{spent !== null && (
+						<span className="font-mono tabular-nums" title={t('run.budgetTooltip')}>
+							{t('run.budget', { percent: spent })}
+						</span>
+					)}
+				</summary>
+				{open && (
+					<div className="border-t px-0 py-3">
+						{dialogue && (
+							<div className="mb-4 flex min-w-0 flex-col gap-3 border-b pb-4 text-sm text-foreground last:mb-0 last:border-b-0 last:pb-0">
+								{dialogue}
+							</div>
+						)}
+						{history.isPending && (
+							<p role="status" className="text-muted-foreground">
+								{t('run.loading')}
+							</p>
+						)}
+						{history.isError && (
+							<div className="flex flex-wrap items-center gap-2">
+								<p role="alert">{t('run.loadError')}</p>
+								<button
+									type="button"
+									className="cursor-pointer rounded-sm text-sm underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
+									onClick={() => void history.refetch()}
+								>
+									{t('run.reload')}
+								</button>
+							</div>
+						)}
+						{history.isSuccess && !history.data.length && (
+							<p className="text-muted-foreground">{t('run.empty')}</p>
+						)}
+						{history.data && history.data.length > 0 && (
+							<ol className="ml-1.5 space-y-3 border-l pl-4">
+								{history.data.map((event) => (
+									<li
+										key={event.seq}
+										className="relative flex flex-wrap items-baseline gap-x-3 gap-y-0.5 before:absolute before:top-1.5 before:-left-[19.5px] before:size-1.5 before:rounded-full before:bg-border"
+									>
+										<time
+											className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground"
+											dateTime={new Date(event.created * 1000).toISOString()}
+										>
+											{new Date(event.created * 1000).toLocaleTimeString()}
+										</time>
+										<TimelineStage stage={eventStage(event.state)} />
+										<span className="min-w-0 flex-1 basis-44 wrap-anywhere leading-relaxed">
+											{event.detail}
+										</span>
+									</li>
+								))}
+							</ol>
+						)}
+					</div>
+				)}
+			</details>
+		</div>
+	);
+}

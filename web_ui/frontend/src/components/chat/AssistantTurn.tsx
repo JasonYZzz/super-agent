@@ -1,0 +1,309 @@
+import type { ContentBlock } from '@agentscope-ai/agentscope/message';
+import { FileText, KeyRound, Paperclip, ShieldCheck } from 'lucide-react';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
+import { useLocation } from 'react-router-dom';
+
+import { credentialValue, runApi, terminal, type Run } from '@/api/runs';
+import { ASBlock } from '@/components/chat/ASMessageBubble';
+import { RunActivity } from '@/components/chat/RunActivity';
+import { RunDelivery } from '@/components/chat/RunDelivery';
+import { Markdown } from '@/components/markdown';
+import { Bubble, BubbleContent } from '@/components/ui/bubble';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { useTranslation } from '@/i18n/useI18n';
+
+const skillKeys: Record<string, string> = {
+	'research-landscape-report': 'run.skills.landscapeReport',
+	'research-landscape-ppt': 'run.skills.landscapePpt',
+};
+const skillReference = /^Skill to use: "([\w-]+)"$/;
+const authorizationPrompt =
+	/^(?:预检通过，请确认本次远程处理|已获授权，(?:等待服务端配置|请在本条回复中填写))/;
+const authorizationReply = '同意本次远程处理及可能产生的费用。';
+
+export function AssistantTurn({
+	run,
+	credentialRef,
+	refresh,
+	answered = false,
+	activityBlocks = [],
+	children,
+}: {
+	run: Run;
+	credentialRef: RefObject<HTMLInputElement | null>;
+	refresh: () => void | Promise<unknown>;
+	/** The delivered answer is already on screen as the reply's own closing text. */
+	answered?: boolean;
+	activityBlocks?: ContentBlock[];
+	children?: ReactNode;
+}) {
+	const [error, setError] = useState('');
+	const [busy, setBusy] = useState(false);
+	const { t } = useTranslation();
+	const { id, reason, result, state } = run;
+	const { hash } = useLocation();
+	useEffect(() => {
+		if (hash === '#' + id) document.getElementById(id)?.scrollIntoView({ block: 'center' });
+	}, [hash, id]);
+
+	async function act(action: string, consent = false) {
+		setBusy(true);
+		setError('');
+		try {
+			await runApi.control(run, action, crypto.randomUUID(), '', consent);
+		} catch (e) {
+			setError(e instanceof Error ? e.message : t('run.actionError'));
+		} finally {
+			try {
+				await refresh();
+			} finally {
+				setBusy(false);
+			}
+		}
+	}
+
+	const goalLines = run.goal.split(/\r?\n/);
+	const explicitSkills = goalLines.flatMap((line) => {
+		const match = skillReference.exec(line);
+		return match ? [match[1]] : [];
+	});
+	const title =
+		[...Object.keys(run.skill_versions ?? {}), ...explicitSkills]
+			.map((name) => (skillKeys[name] ? t(skillKeys[name]) : ''))
+			.find(Boolean) ?? '';
+	const goal = explicitSkills.length
+		? goalLines
+				.filter((line) => !skillReference.test(line))
+				.join('\n')
+				.trim()
+		: run.goal;
+	const credential = run.credential_input;
+	const awaitingConsent =
+		state === 'waiting_user' && reason === 'consent' && run.detail !== '已记录本次远程授权';
+	const awaitingCredential = state === 'waiting_user' && reason === 'credential';
+	const authorized =
+		!!title &&
+		run.dialogue.some((line) => line.role === 'user' && line.text === authorizationReply);
+	const dialogue = run.dialogue.map((line, index) => {
+		if (
+			line.role === 'assistant' &&
+			(result ||
+				(title && authorizationPrompt.test(line.text)) ||
+				(!result && index === run.dialogue.length - 1 && line.text === run.detail))
+		)
+			return null;
+		if (authorized && line.role === 'user' && line.text === authorizationReply) return null;
+		if (line.role === 'assistant') {
+			return (
+				<div key={index} className="min-w-0 wrap-anywhere">
+					<Markdown mode="static">{line.text}</Markdown>
+				</div>
+			);
+		}
+		return (
+			<Bubble key={index} align="end" variant="muted">
+				<BubbleContent className="whitespace-pre-wrap">{line.text}</BubbleContent>
+			</Bubble>
+		);
+	});
+	const activityDialogue = result
+		? run.dialogue.map((line, index) => {
+				if (line.role !== 'assistant' || (title && authorizationPrompt.test(line.text)))
+					return null;
+				return (
+					<div key={index} className="min-w-0 wrap-anywhere">
+						<Markdown mode="static">{line.text}</Markdown>
+					</div>
+				);
+			})
+		: null;
+
+	const activityContent = activityBlocks.map((block) => <ASBlock key={block.id} block={block} />);
+	const hasActivity = activityDialogue?.some(Boolean) || activityContent.length > 0;
+
+	const actions = (
+		<>
+			{awaitingConsent && (
+				<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+					<p className="min-w-0 text-sm leading-relaxed text-muted-foreground">
+						{t('run.consentPrompt')}
+					</p>
+					<Button size="lg" disabled={busy} onClick={() => void act('input', true)}>
+						{t('run.consentAccept')}
+					</Button>
+				</div>
+			)}
+			{awaitingCredential && (
+				<p className="flex items-start gap-2 text-sm leading-relaxed text-muted-foreground">
+					<ShieldCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+					{credential ? t('run.credentialAuthorized') : run.detail}
+				</p>
+			)}
+			{credential && (
+				<form
+					className={`grid gap-2 ${awaitingConsent ? 'border-t pt-3' : ''}`}
+					onSubmit={async (event) => {
+						event.preventDefault();
+						const field = credentialRef.current;
+						if (busy || !field || !field.value.trim()) return;
+						const value =
+							credentialValue(field.value, credential.name) ?? field.value.trim();
+						field.value = '';
+						setBusy(true);
+						setError('');
+						try {
+							await runApi.setCredential(run, value);
+						} catch {
+							setError(t('run.credentialError'));
+						} finally {
+							try {
+								await refresh();
+							} finally {
+								setBusy(false);
+							}
+						}
+					}}
+				>
+					<label
+						htmlFor={`${id}-credential`}
+						className="flex items-center gap-2 font-medium"
+					>
+						<KeyRound aria-hidden="true" className="size-4 text-muted-foreground" />
+						{credential.label}
+					</label>
+					<div className="flex max-w-lg flex-wrap items-center gap-2">
+						<Input
+							ref={credentialRef}
+							id={`${id}-credential`}
+							data-credential={credential.name}
+							type="password"
+							autoComplete="off"
+							spellCheck={false}
+							disabled={busy}
+							required
+							maxLength={1100}
+							aria-describedby={`${id}-credential-help`}
+							className="h-9 min-w-0 flex-1 basis-44 bg-background"
+						/>
+						<Button
+							type="submit"
+							variant={awaitingConsent ? 'outline' : 'default'}
+							size="lg"
+							disabled={busy}
+						>
+							{t('run.credentialSubmit')}
+						</Button>
+					</div>
+					<p
+						id={`${id}-credential-help`}
+						className="text-xs leading-relaxed text-muted-foreground"
+					>
+						{t('run.credentialHelp')}
+					</p>
+				</form>
+			)}
+			{state !== 'canceling' && (
+				<div className="flex flex-wrap items-center gap-2">
+					{state === 'waiting_reconciliation' && (
+						<Button size="lg" disabled={busy} onClick={() => void act('recheck')}>
+							{t('run.recheck')}
+						</Button>
+					)}
+					{state === 'waiting_user' && ['input', 'stalled'].includes(reason ?? '') && (
+						<Button
+							size="lg"
+							variant="outline"
+							disabled={busy}
+							onClick={() => void act('resume')}
+						>
+							{t('run.resume')}
+						</Button>
+					)}
+					{state === 'waiting_user' && reason === 'budget' && (
+						<Button size="lg" disabled={busy} onClick={() => void act('extend')}>
+							{t('run.extend')}
+						</Button>
+					)}
+					{!terminal(state) && (
+						<Button
+							size="lg"
+							variant="ghost"
+							className="text-muted-foreground"
+							disabled={busy}
+							onClick={() => void act('cancel')}
+						>
+							{t('run.cancel')}
+						</Button>
+					)}
+					{['failed', 'canceled'].includes(state) && (
+						<Button
+							size="lg"
+							variant="outline"
+							disabled={busy}
+							onClick={() => void act('retry')}
+						>
+							{t('run.retry')}
+						</Button>
+					)}
+				</div>
+			)}
+			{authorized && !awaitingCredential && run.detail !== '已记录本次远程授权' && (
+				<p className="flex items-center gap-2 text-xs text-muted-foreground">
+					<ShieldCheck aria-hidden="true" className="size-4 shrink-0" />{' '}
+					{t('run.authorized')}
+				</p>
+			)}
+		</>
+	);
+
+	return (
+		<section className="flex min-w-0 flex-col gap-3 py-2" data-assistant-turn={id} id={id}>
+			<Bubble align="end" variant="muted" className="max-w-[92%] sm:max-w-[80%]">
+				<BubbleContent className="grid gap-2 px-4 py-3">
+					{goal && <p className="whitespace-pre-wrap wrap-anywhere">{goal}</p>}
+					{(explicitSkills.length > 0 || run.attachments.length > 0) && (
+						<ul
+							className={`grid gap-1.5 text-xs text-muted-foreground ${goal ? 'border-t pt-2' : ''}`}
+						>
+							{[...new Set(explicitSkills)].map((name) => (
+								<li key={name} className="flex min-w-0 items-center gap-2">
+									<FileText aria-hidden="true" className="size-3.5 shrink-0" />
+									<span className="wrap-anywhere">
+										{skillKeys[name] ? t(skillKeys[name]) : name}
+									</span>
+								</li>
+							))}
+							{run.attachments.map((name, index) => (
+								<li key={index} className="flex min-w-0 items-center gap-2">
+									<Paperclip aria-hidden="true" className="size-3.5 shrink-0" />
+									<span className="wrap-anywhere">{name}</span>
+								</li>
+							))}
+						</ul>
+					)}
+				</BubbleContent>
+			</Bubble>
+			{dialogue}
+			<RunActivity
+				run={run}
+				actions={actions}
+				error={error}
+				dialogue={
+					hasActivity ? (
+						<>
+							{activityDialogue}
+							{activityContent}
+						</>
+					) : null
+				}
+			/>
+			{children}
+			{result && (
+				<div id={`${id}-answer`}>
+					<RunDelivery run={{ ...run, result }} title={title} answered={answered} />
+				</div>
+			)}
+		</section>
+	);
+}

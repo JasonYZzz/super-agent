@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: harness-api
+  namespace: harness
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: harness-api}
+  template:
+    metadata:
+      labels: {app: harness-api}
+    spec:
+      serviceAccountName: harness-api
+      containers:
+        - name: api
+          image: super-agent-harness:0.1.0
+          ports: [{name: http, containerPort: 8000}]
+          envFrom:
+            - configMapRef: {name: harness-config}
+            - secretRef: {name: harness-connections}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            timeoutSeconds: 3
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "2", memory: 2Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: harness-api
+  namespace: harness
+spec:
+  selector: {app: harness-api}
+  ports: [{port: 8000, targetPort: http}]

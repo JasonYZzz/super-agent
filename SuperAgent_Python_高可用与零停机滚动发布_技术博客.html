@@ -1,0 +1,406 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="description" content="从一次未完成的报告审批出发，理解 Python 服务滚动发布中的状态交接、Pod 摘流、SSE 续读和工作区恢复。"><title>当 Pod 退出，会话如何继续？ · SuperAgent 工程笔记</title><style>:root{color-scheme:light;--page:#fbfaf6;--ink:#202e26;--text:#364039;--mute:#60695f;--green:#355e47;--tint:#eaf0e6;--rule:#d7dbd1;--paper:#fffffc;--rust:#93512e;--serif:"Baskervville","Songti SC","STSong","Noto Serif CJK SC","SimSun",Georgia,serif;--mono:"IBM Plex Mono","SFMono-Regular",Consolas,monospace;font-family:Inter,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--text);background:var(--page);font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}html{scroll-padding-top:28px}body{margin:0}a{color:var(--green);text-underline-offset:4px}button,input,summary{font:inherit}button,summary{cursor:pointer}button{color:var(--ink);background:var(--paper);border:1px solid #b8c2b6;border-radius:5px;padding:7px 13px;font-size:14px}button:hover:not(:disabled),button:focus-visible{background:#e5ecdf}button:disabled{opacity:.46;cursor:default}button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #39714c;outline-offset:3px}::selection{background:#d7e5cd;color:#203c2b}input{accent-color:var(--green)}svg{display:block}figure{margin:0}.wrap{max-width:1216px;width:calc(100% - 112px);margin-inline:auto}.skip{position:absolute;left:10px;top:-60px;padding:10px;background:white;z-index:5}.skip:focus{top:10px}.mast{border-bottom:1px solid var(--rule)}.mast-row,.wordmark,.tools,.tools button,.byline,.figure-head,.widget-head,footer{display:flex;align-items:center}.mast-row{height:76px;justify-content:space-between}.wordmark{gap:10px;color:var(--ink);font-family:Georgia,serif;font-size:29px;font-weight:600;letter-spacing:-1.1px;text-decoration:none}.wordmark svg{width:28px;height:28px;color:var(--green)}.wordmark span{font:14px/1.3 Inter,"PingFang SC",sans-serif;letter-spacing:.1em;padding-left:16px;margin-left:5px;border-left:1px solid #bdc5ba;color:#4c594c}.tools{gap:23px}.tools a,.tools button{font-size:14px;color:var(--text);text-decoration:none}.tools a:hover,footer a:hover{text-decoration:underline}.tools svg{width:17px;height:17px}.tools button{gap:8px;background:transparent}
+.hero{border-bottom:1px solid var(--rule)}.hero-inner{display:grid;grid-template-columns:1.08fr 1fr;gap:clamp(42px,6vw,98px);align-items:center;padding-block:69px 65px}.hero h1{font:600 clamp(48px,5.15vw,78px)/1.2 var(--serif);letter-spacing:-.035em;color:var(--ink);margin:0}.hero h1 i{font-family:Georgia,serif;font-weight:400;color:var(--green)}.deck{font-size:clamp(16px,1.35vw,19px);line-height:1.85;color:#4f5e50;margin:23px 0;max-width:32em}.byline{flex-wrap:wrap;gap:12px;color:var(--mute);font-size:12px}.byline>*+*{border-left:1px solid #bfc8bb;padding-left:12px}.byline time{font-family:var(--mono)}
+.lead-figure{background:#eef2e9;border:1px solid #cbd4c5;border-radius:3px;padding:24px 26px 18px;color:var(--green)}.figure-head{justify-content:space-between;border-bottom:1px solid #ccd4c7;padding-bottom:13px}.figure-head strong{font:600 20px/1.35 var(--serif);color:#304a36}.figure-head span{font-size:12px;color:#526351}.timeplot{width:100%;height:auto;margin:14px 0 18px}.lead-figure figcaption{display:flex;align-items:center;flex-wrap:wrap;gap:6px;border-top:1px solid #ccd4c7;padding-top:13px;font-size:12px;color:#4c5b4d}.legend-dot{height:8px;width:8px;border:1.5px solid var(--rust);border-radius:50%}
+.layout{display:grid;grid-template-columns:215px minmax(0,768px);column-gap:clamp(42px,6.3vw,94px);align-items:start;margin-block:54px 80px}.rail{position:sticky;top:35px;min-width:0}.rail details{padding:0;border:0;background:none}.rail summary{list-style:none;font-size:14px;font-weight:650;letter-spacing:.08em;color:var(--ink);padding:0 0 15px}.rail summary::-webkit-details-marker{display:none}.rail nav{border-left:1px solid var(--rule);display:grid}.rail nav a{display:block;font-size:14px;padding:8px 14px;text-decoration:none;line-height:1.55;color:var(--mute)}.rail nav a:hover{color:var(--green);background:#f0f3eb}.rail a[aria-current]{box-shadow:-2px 0 var(--green);font-weight:650;color:var(--green);background:#eff3eb}
+article{min-width:0;line-height:1.8;overflow-wrap:anywhere}article>section{margin-bottom:49px;padding-bottom:44px;border-bottom:1px solid var(--rule);scroll-margin-top:18px}article>section:last-child{border:0;padding-bottom:0;margin-bottom:0}h2,h3,p{margin-top:0}h2{font:600 clamp(27px,2.55vw,38px)/1.4 var(--serif);letter-spacing:-.025em;color:var(--ink);margin:0 0 19px}article>section>p{font-size:17px;line-height:1.94;margin:14px 0}article strong{color:var(--ink)}blockquote{font:600 23px/1.7 var(--serif);color:var(--green);margin:24px 0;padding:17px 0 17px 21px;border-left:3px solid #a0b696}code,pre,.pod-version,.pod-status,.handoff-path,.console-log,.life-count,.source-ref,.checks-count{font-family:var(--mono);font-size:.87em}p code,li code,td code{background:#edf0e8;border-radius:3px;padding:1px 4px;color:#36503d}h3{font-size:19px;color:var(--ink);line-height:1.5;margin-bottom:9px}figure.widget,.release-console,.scenario-layout,.lifecycle-layout,.config-block{background:var(--paper);border:1px solid var(--rule);border-radius:8px;margin:24px 0;overflow:hidden}
+details{border-block-end:1px solid var(--rule);background:#f3f4ed}article details{margin:14px 0}article summary{padding:13px 17px;font-size:15px;color:var(--green);font-weight:600}article summary:hover{background:#eaf0e4}.details-body{padding:0 17px 17px}table{border-collapse:collapse;width:100%;font-size:13px;text-align:left;line-height:1.6}th,td{padding:10px 8px;vertical-align:top;border-bottom:1px solid var(--rule)}th{background:#e8ede3;color:#2d4935}td:first-child{font-weight:600}.table-wrap{overflow:auto}.widget-head,.console-head,.checks-head,.code-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.widget-head,.console-head{padding:17px 20px;border-bottom:1px solid var(--rule)}.tabbar,.scenario-list,.step-list{display:flex;gap:6px;flex-wrap:wrap;padding:13px 18px;background:#f3f5ee;margin:0;list-style:none}.tabbar button,.scenario-list button,.step-button{border-color:transparent;background:transparent;color:#4a584a}.tabbar .selected,.scenario-list .selected,.step-list .selected,.console-controls .primary{background:var(--green);color:white}.tabbar .selected:hover,.scenario-list .selected:hover,.step-list .selected:hover,.console-controls .primary:hover{background:#284934;color:white}.arch-canvas{padding:19px;background:#f8faf5}.arch-clients,.arch-replicas,.arch-stores,.cluster,.life-meta,.runbook,.source-grid{display:grid;gap:10px}.arch-clients{grid-template-columns:1fr auto 1fr;align-items:center}.arch-replicas,.cluster,.source-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.arch-stores{grid-template-columns:repeat(3,minmax(0,1fr))}.arch-node,.arch-pod,.arch-store,.cluster-pod{border:1px solid #c8d1c5;border-radius:5px;padding:12px;background:#fff}.arch-node b,.arch-store b{font-size:14px;display:block}.arch-node>span,.arch-store>span,.arch-internals,.console-sub,.console-foot,.source-ref,.pod-meta,.checks-help,.arch-caption{color:var(--mute);font-size:12px}.arch-arrow{text-align:center;color:var(--green);padding:6px 0;font-size:13px}.arch-pod-head,.pod-title,.handoff-top{display:flex;align-items:center;justify-content:space-between;gap:7px}.arch-internals{display:flex;flex-wrap:wrap;gap:8px}.arch-store{background:#eaf0e4}.arch-aside,.lifecycle-detail,.scenario-detail{padding:19px 21px}.arch-aside p,.lifecycle-detail p,.scenario-detail p{margin:8px 0;font-size:15px}.arch-aside ul{margin:8px 0 0;padding-left:1.3em;font-size:14px}.arch-caption{padding:0 21px;margin-bottom:16px}.arch-pod.ready,.cluster-pod.ready{background:#edf4e7}.arch-pod.draining,.cluster-pod.draining{background:#fbefda}.arch-pod.down,.cluster-pod.down{background:#ecece6;color:#62665c}
+.status,.live-badge{display:inline-block;font-size:12px;padding:2px 7px;border-radius:4px;background:#eaeee5;color:#35533e}.status.bad{color:#863e25;background:#f8e8df}.status.warn,.live-badge.wait{color:#71522b;background:#f5ebd5}.console-title{font-weight:650}.roll-track,.progress-track{height:4px;background:#dce4d8}.roll-fill,.progress-fill{height:100%;background:#789877;transition:width .2s}.cluster{padding:17px 17px 0}.cluster-pod{background:#f4f6f1}.pod-title{font-size:14px;font-weight:650}.pod-status{margin:7px 0}.session-handoff{margin:12px 17px;padding:11px 14px;background:#edf2e9}.handoff-top{font-size:14px}.handoff-path{color:#52604e;margin-top:3px}.console-log{padding:13px 17px;background:#f4f3ed;white-space:pre-wrap;line-height:1.75}.console-controls,.life-controls,.checks-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.console-controls{padding:15px 17px 5px}.console-foot{padding:8px 17px 15px}.equation{display:grid;gap:4px;padding:15px 20px;background:var(--tint);color:#35503b}.release-sequence{padding-left:24px}.release-sequence p{margin:0 0 12px;font-size:14px}.release-sequence li::marker,.read-order li::marker{color:var(--green);font-weight:bold}.read-order{padding:0 0 0 24px}.read-order li{padding:8px 0 10px 4px;border-bottom:1px solid var(--rule)}.read-order span{display:block;color:#535e52;font-size:15px;margin-top:3px}
+.life-meta,.runbook{grid-template-columns:1fr 1.3fr;margin-block:12px}.life-meta>div,.runbook>div{padding:10px 12px;background:#f1f4ed;font-size:14px}.life-meta b,.runbook b,.config-note b,.check-row b,.source-card b,.source-card code,.source-card span{display:block}.life-controls{justify-content:space-between;margin-top:14px}.scenario-flow{display:flex;flex-wrap:wrap;gap:6px;margin:15px 0}.scenario-node{font-size:13px;color:var(--green);background:var(--tint);padding:3px 8px}.scenario-node:not(:last-child)::after{content:' →'}.callout{padding:12px 16px;background:#f4eee3;font-size:14px}.callout p{margin:4px 0}.config-section{display:none;padding:17px}.config-section.active{display:block}.code-box{border:1px solid var(--rule);border-radius:5px;background:#f4f5ee;overflow:hidden}.code-head{font-size:13px;padding:8px 12px;background:#e6ecdf}.code-head button{padding:3px 9px;font-size:12px}.code-scroll{overflow-x:auto}pre{margin:0;padding:15px 14px;color:#2f4936;font-size:13px;line-height:1.65;tab-size:2}.config-notes,.compat-list{font-size:14px}.config-note{margin-top:11px}.config-section .callout{margin-top:12px}.checks-head{padding:8px 0}.checks-help{margin:10px 0}.check-row{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--rule);cursor:pointer;font-size:14px}.check-row input{width:17px;height:17px;margin-top:5px;flex:none}.check-row small,.source-card span{color:var(--mute);font-size:13px}.checks-actions{margin-top:13px}.source-card{padding:12px 0;border-bottom:1px solid var(--rule);font-size:14px}footer{justify-content:space-between;border-top:1px solid var(--rule);padding-block:24px;color:var(--mute);font-size:13px}footer a{text-decoration:none}
+@media(max-width:1000px){.wrap{width:calc(100% - 64px)}.hero-inner{gap:30px}.layout{grid-template-columns:172px minmax(0,1fr);column-gap:30px}.lead-figure{padding:19px}.deck{font-size:16px}}
+@media(max-width:820px){.hero-inner{padding-block:40px;grid-template-columns:1fr 1fr;gap:20px}.hero h1{font-size:46px}.layout{display:block;margin-top:25px}.rail{position:static;margin-bottom:30px}.rail details{border-block:1px solid var(--rule)}.rail summary{display:list-item;list-style:disclosure-closed inside;padding:12px 4px}.rail details[open] summary{list-style-type:disclosure-open}.rail nav{margin-bottom:12px}.layout article{max-width:none}.byline{gap:8px}}
+@media(max-width:650px){.wrap{width:calc(100% - 36px)}.mast-row{height:62px}.wordmark{font-size:22px;gap:6px}.wordmark svg{width:22px}.wordmark span{font-size:12px;margin-left:1px;padding-left:8px;letter-spacing:0}.tools{gap:10px}.tools a,.tools button{font-size:12px}.tools button{padding:6px 8px}.tools svg{width:14px}.hero-inner{grid-template-columns:1fr;padding:32px 0 25px;gap:24px}.hero h1{font-size:clamp(42px,10vw,62px)}.deck{margin:14px 0 12px}.figure-head strong{font-size:17px}.lead-figure{padding:15px}.timeplot{margin:8px 0 12px}.byline{font-size:11px}.layout{margin-top:17px}.rail{margin-bottom:26px}article>section{padding-bottom:28px;margin-bottom:29px}article>section>p{font-size:16px}blockquote{font-size:20px}.cluster,.life-meta,.runbook,.source-grid{grid-template-columns:1fr}.arch-clients{grid-template-columns:1fr}.arch-clients .arch-arrow{font-size:0;padding:0}.arch-clients .arch-arrow::after{content:'↓';font-size:14px}.arch-stores{grid-template-columns:1fr}.arch-pod-head,.handoff-top{flex-wrap:wrap}.arch-canvas,.arch-aside,.scenario-detail,.lifecycle-detail,.config-section{padding:13px}.tabbar,.step-list,.scenario-list{padding:10px;gap:2px}.tabbar button,.scenario-list button,.step-button{padding:7px 9px}.table-wrap{margin:0 -4px}.min-table{min-width:550px}td,th{min-width:6em}.step-list button,.tabbar button,.scenario-list button,.life-controls button,.console-controls button,.checks-actions button{min-height:42px}.details-body{padding:0 12px 12px}.timeplot text{font-weight:500}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+@media print{@page{margin:16mm}.wrap{width:100%}.mast-row{height:45px}.tools,.rail,.skip,.console-controls,.life-controls,.checks-actions,footer a,.copy-btn,.tabbar,.scenario-list,.step-list{display:none!important}.hero-inner{grid-template-columns:1fr 1fr;padding:22px 0;gap:20px}.hero h1{font-size:35px}.layout{display:block;margin:22px 0}article>section>p{font-size:11pt}.hero,.lead-figure,.equation,figure,.release-console{break-inside:avoid}h2,h3,summary{break-after:avoid}.config-section{display:block}article{line-height:1.45}.code-scroll,.table-wrap{overflow:visible}pre{white-space:pre-wrap;overflow-wrap:anywhere}.min-table{min-width:0}.check-row,.source-card,tr{break-inside:avoid}html{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+@media(max-width:650px){.timeplot text{font-size:16px}.timeplot g[font-size="12"] text{font-size:15px}.lead-figure figcaption code{font-size:12px}}
+</style></head><body id="top"><a class="skip" href="#article">跳到正文</a><header class="mast"><div class="wrap mast-row"><a class="wordmark" href="#top"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m3 7 9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5"/></svg>SuperAgent<span>工程笔记</span></a><div class="tools"><a href="#toc" id="toContents">文章目录</a><button onclick="window.print()"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8V3h10v5M7 17H4V9h16v8h-3M7 14h10v7H7z"/><path d="M16 11h1"/></svg>打印</button></div></div></header><main><div class="hero"><div class="wrap hero-inner"><div class="hero-text"><h1>当 <i lang="en">Pod</i> 退出，<br>会话如何继续？</h1><p class="deck">从一次等待审批的报告发布，看 Python 服务如何在 Kubernetes 滚动更新中交接会话、工作区与执行结果。</p><div class="byline"><time datetime="2026-11-23">2026.11.23</time><span>Python 3.11</span><span>分布式系统</span></div></div>
+<figure class="lead-figure"><div class="figure-head"><strong>一次滚动更新</strong><span>副本交接时序</span></div><svg class="timeplot" role="img" aria-labelledby="plot-title plot-desc" viewBox="0 0 494 198" xmlns="http://www.w3.org/2000/svg">
+<title id="plot-title">滚动发布期间的副本和会话</title><desc id="plot-desc">旧副本 A 先处理请求。B 就绪后，两者短暂重叠，A 摘流并退出。持久化的会话状态贯穿整个发布窗口。横轴为步骤示意。</desc>
+<defs><pattern id="hatch" patternUnits="userSpaceOnUse" width="7" height="7"><rect width="7" height="7" fill="#e4eae0"/><path d="M-2 2L2 -2M0 7L7 0M5 9L9 5" fill="none" stroke="#a0b29d" stroke-width="1.3"/></pattern></defs>
+<g font-family="inherit" fill="#435748" font-size="13">
+<g stroke="#c6cdbf" stroke-width="1" stroke-dasharray="3 5"><path d="M83 20v150M213 20v150M304 20v150M389 20v150M469 20v150"/></g>
+<text x="11" y="54">副本 A</text><text x="11" y="98">副本 B</text><text x="11" y="148">会话</text>
+<rect x="83" y="36" width="222" height="26" rx="3" fill="#486b55"/>
+<rect x="304" y="36" width="85" height="26" fill="url(#hatch)"/>
+<text x="104" y="54" fill="white">处理请求</text><text x="327" y="54" fill="#273f2c">摘流</text>
+<rect x="213" y="80" width="256" height="26" rx="3" fill="#b7cdb3"/><text x="235" y="98" fill="#24452e">就绪并接流</text>
+<path d="M83 144H467m-8-5 8 5-8 5" fill="none" stroke="#9b512d" stroke-width="2"/>
+<g fill="#fbf7ee" stroke="#9b512d" stroke-width="2"><circle cx="83" cy="144" r="4"/><circle cx="304" cy="144" r="4"/><circle cx="389" cy="144" r="4"/></g>
+<g font-size="12" fill="#526052"><text x="83" y="188" text-anchor="middle">发布开始</text><text x="213" y="188" text-anchor="middle">B 就绪</text><text x="304" y="188" text-anchor="middle">A 摘流</text><text x="389" y="188" text-anchor="middle">A 退出</text></g></g>
+</svg>
+<figcaption><span class="legend-dot"></span>同一会话 <code>s-demo-01</code> 贯穿整个发布窗口</figcaption></figure></div></div><div class="wrap layout"><aside class="rail"><details open id="toc"><summary>本文目录</summary><nav aria-label="文章章节"><a href="#baseline">一次未完成的审批</a><a href="#architecture">副本之间共享什么</a><a href="#lifecycle">在新副本上完成审批</a><a href="#rollout">旧 Pod 何时可以退出</a><a href="#stream">断线后，从哪里接着读</a><a href="#failover">遇到故障，先查什么</a><a href="#config">配置、迁移与回滚</a><a href="#checklist">怎样验收一次发布</a></nav></details></aside><article id="article"><section id="baseline"><h2>一次未完成的审批</h2><p>假设你在 SuperAgent 里查完一张工单，系统已经生成发布报告的工具调用，正等你点“批准”。就在这时，一次滚动更新替换了处理请求的 Pod。几秒钟后，你点下按钮。新副本从哪里知道你批准的是哪一份报告？</p><p>两个 API 副本让网关有了第二个请求去向。要接住这次点击，副本 B 还得找到 A 保存的原始调用，验证操作者的身份，并打开同一个工作区。<strong>发布是否连续，要看用户能否回到原会话，完成这一次审批，拿到同一份文件。</strong></p><blockquote>可以换掉处理请求的进程；要留下的是足以继续下一步的记录。</blockquote><p>项目的本地双实例测试已经覆盖了 A 提交、B 批准或拒绝，以及一个实例签发下载凭证、另一个实例返回文件。接下来要补上的，是旧实例如何停止接单、在途请求如何收尾，以及另一节点能否重新挂载原卷。后文的滚动策略围绕这三个问题展开。</p><details><summary>对照原方案的实现与验证记录</summary><div class="details-body"><div class="table-wrap" style="margin-top:16px"><table class="min-table"><thead><tr><th>能力</th><th>当前实现</th><th>证据</th><th>生产判断</th></tr></thead><tbody>
+    <tr><td><b>API 双副本</b></td><td>Deployment replicas = 2</td><td><code>deploy/api.yaml:7</code></td><td><span class="status ok">已有起点</span></td></tr>
+    <tr><td><b>共享记录与消息</b></td><td>AsyncSQLAlchemyStorage + RedisMessageBus</td><td><code>src/super_agent/app.py:58-67</code></td><td><span class="status ok">架构适用</span></td></tr>
+    <tr><td><b>K8s 工作区</b></td><td>PER_SESSION，delete_pvc_on_close=False</td><td><code>src/super_agent/workspaces.py:40-52</code></td><td><span class="status warn">需跨节点验收</span></td></tr>
+    <tr><td><b>就绪探针</b></td><td>2 秒超时读取扩展表并访问消息总线</td><td><code>src/super_agent/app.py:148-157</code></td><td><span class="status ok">依赖检查存在</span></td></tr>
+    <tr><td><b>滚动更新策略</b></td><td>使用 Deployment 默认值，未显式约束</td><td><code>deploy/api.yaml:1-27</code></td><td><span class="status bad">需显式配置</span></td></tr>
+    <tr><td><b>优雅摘流</b></td><td>未发现 draining 标志或 SIGTERM 业务收尾</td><td><code>src/super_agent/app.py:133-157</code></td><td><span class="status bad">阻断零停机承诺</span></td></tr>
+  </tbody></table></div></div></details></section><section id="architecture"><h2>副本之间共享什么</h2><p>沿着一次请求看，PostgreSQL 保存用户说过什么、哪条回复正在等待批准，以及报告是否已经提交。Redis 协调同一会话的输入顺序、锁和唤醒。报告正文则留在会话绑定的持久卷里。恢复任意一处，都需要另外两处的引用还能对上。</p><figure class="widget"><div class="widget-head"><strong>请求与状态的去向</strong></div><div class="tabbar" role="tablist" aria-label="架构运行场景"><button class="selected" data-arch="steady" role="tab" aria-selected="true">稳定运行</button><button data-arch="rolling" role="tab" aria-selected="false">滚动发布</button><button data-arch="fault" role="tab" aria-selected="false">副本故障</button></div><div class="arch-wrap">
+    <div class="arch-summary">
+      <div class="arch-canvas">
+        <div class="arch-clients"><div class="arch-node"><b>Web UI / 业务客户端</b><span>OIDC Bearer · HTTP · SSE · 下载</span></div><div class="arch-arrow">→</div><div class="arch-node"><b>HTTPS Gateway / Service</b><span>身份边界 · 关闭缓冲 · 流量摘除</span></div></div>
+        <div class="arch-arrow">↓</div>
+        <div class="arch-replicas"><div class="arch-pod" id="archA"><div class="arch-pod-head"><span>API 副本 A</span><span class="status" id="archAStatus">Serving</span></div><div class="arch-internals"><span>FastAPI 边界</span><span>ChatService</span><span>业务中间件</span></div></div><div class="arch-pod" id="archB"><div class="arch-pod-head"><span>API 副本 B</span><span class="status" id="archBStatus">Serving</span></div><div class="arch-internals"><span>FastAPI 边界</span><span>ChatService</span><span>业务中间件</span></div></div></div>
+        <div class="arch-arrow">↓   同一 owner / agent / session / workspace   ↓</div>
+        <div class="arch-stores"><div class="arch-store" id="archSql"><b>PostgreSQL</b><span>会话 · 消息 · AgentState · 业务回执</span></div><div class="arch-store" id="archRedis"><b>RedisMessageBus</b><span>会话锁 · FIFO · 唤醒 · 取消 · 回放</span></div><div class="arch-store" id="archWorkspace"><b>K8s Workspace + PVC</b><span>按会话隔离 · 标记校验 · 保留原卷</span></div></div>
+      </div>
+      <aside class="arch-aside"><h3 id="archTitle">任意健康副本都能接续已提交状态</h3><p id="archDesc">两个副本使用同一数据库、总线和下载签名密钥。客户端以原生 agent_id 与 session_id 定位会话，不依赖 Pod 本地身份。</p><ul id="archPoints"><li>PostgreSQL 是长期记录权威</li><li>Redis 协调同会话执行与通知</li><li>工作区卷保存文件和卸载内容</li></ul></aside>
+    </div>
+    <p class="arch-caption">架构依据：<code>src/super_agent/app.py</code>、<code>src/super_agent/workspaces.py</code> 与 <code>deploy/k8s.yaml</code>。PostgreSQL / Redis 自身的集群高可用由企业基础设施提供并单独验收。</p>
+  </div></figure><p>这里最容易漏掉的是卷的身份。B 根据 <code>workspace_id</code> 找到卷后，还要比对数据库里的绑定记录和卷内的随机标记。如果挂上来的是一个空目录，即使路径碰巧相同，也应停下写入，先找回原卷。备份与恢复演练因此要同时核对 SQL 记录和文件。</p><details><summary>查看各类状态的载体与恢复条件</summary><div class="details-body"><div class="table-wrap"><table class="min-table"><thead><tr><th>数据</th><th>当前载体</th><th>恢复语义</th><th>发布注意事项</th></tr></thead><tbody>
+    <tr><td><b>Agent、Session、消息与状态</b></td><td>PostgreSQL / AsyncSQLAlchemyStorage</td><td>重建应用后读取原会话、历史和待批状态</td><td>新旧版本必须兼容表结构与状态格式</td></tr>
+    <tr><td><b>输入队列、会话锁与取消</b></td><td>RedisMessageBus</td><td>跨副本协调；持久化与恢复目标由 Redis 部署决定</td><td>不能用进程内总线替代生产 Redis</td></tr>
+    <tr><td><b>SSE 暂存事件与游标</b></td><td>消息总线回放缓冲</td><td>历史消息 + event_cursor 衔接回放与实时流</td><td>缓冲有边界，不能当永久审计日志</td></tr>
+    <tr><td><b>工作区绑定与随机标记</b></td><td>SQL binding + 工作区 .harness 标记</td><td>确认原卷身份；不一致则报错</td><td>备份 SQL 与卷时要保持引用一致</td></tr>
+    <tr><td><b>上下文卸载、Skill、MCP 与文件</b></td><td>K8s workspace / PVC</td><td>按原 workspace_id 重挂并回读</td><td>必须实测另一节点重挂与并发关闭</td></tr>
+    <tr><td><b>工单更新与报告回执</b></td><td>扩展 SQL 表</td><td>重复操作返回同一回执；已提交产物才可下载</td><td>外部业务系统仍需自己的幂等契约</td></tr>
+    <tr><td><b>下载签名密钥</b></td><td>共享 HARNESS_DOWNLOAD_SECRET</td><td>A 签发、B 可验证；会话删除后拒绝</td><td>恢复环境需保留旧密钥并限制访问</td></tr>
+  </tbody></table></div><div class="code-box"><div class="code-head"><span>会话定位与下载范围 · 逻辑模型</span><button class="copy-btn" data-copy="stateCode">复制</button></div><div class="code-scroll"><pre id="stateCode">owner  = owner_id(issuer, tenant, subject)
+session = storage.get_session(owner, agent_id, session_id)
+workspace = manager.get_workspace(
+    owner, agent_id, session_id,
+    session.config.workspace_id,
+)
+
+# 报告发布：SQL 回执是公开下载的提交标记
+path = f"artifacts/{session_id}/{sha256(data)}.md"
+# 下载 token 绑定 owner + agent + session + path，60 秒有效</pre></div></div></div></details></section><section id="lifecycle"><h2>在新副本上完成审批</h2><p>当 <code>publish_report</code> 触发审批时，A 先保存回复标识、原始工具调用和 <code>awaiting_permission</code> 状态。等用户确认，B 用同一身份、Agent 和会话读取这条记录，校验确认结果，再继续执行。客户端要带回原始调用对象；自行拼凑一份参数相似的请求，会在校验时被拒绝。</p><div class="lifecycle-layout">
+    <ol class="step-list" id="lifeSteps" aria-label="会话生命周期步骤"></ol>
+    <div class="lifecycle-detail"><h3 id="lifeTitle">提交到副本 A</h3><p id="lifeDesc">客户端通过 POST /chat/ 提交输入，服务返回 queued 和 queue_item_id。若响应丢失，先查状态和消息，确认尚未受理后再重试。</p><div class="life-meta"><div><b>接口 / 实现</b><code id="lifeMethod">POST /chat/</code></div><div><b>发布与故障约束</b><code id="lifeTip">客户端保存 queue_item_id，不把 HTTP 超时直接等同于未受理</code></div></div><div class="source-ref" id="lifeSource">依据：README.md:42-49；tests/test_service.py:94-99</div><div class="life-controls"><button class="btn subtle small-btn" id="lifePrev">← 上一步</button><span class="life-count" id="lifeCount">1 / 7</span><button class="btn small-btn" id="lifeNext">下一步 →</button></div></div>
+  </div><p>工具完成写入后，服务还会回读文件、核对摘要，最后提交 SQL 回执。只有此时，报告才对外可下载。所有副本使用同一签名密钥，签出的凭证绑定用户、会话和路径，有效期为 60 秒。换到另一副本下载时，仍会核对文件长度和 SHA-256。</p></section><section id="rollout"><h2>旧 Pod 何时可以退出</h2><p>先让新旧版本都能读写同一套数据，再启动新副本。B 通过就绪检查并进入服务池后，A 才能开始摘流。这里有一个时间差：即使就绪检查已经返回 503，网关也要过一会儿才会更新路由。A 在这段时间内仍需主动拒绝新任务。</p><div class="release-console" aria-label="滚动发布交互模拟器">
+      <div class="console-head"><div><div class="console-title">滚动发布演练</div><div class="console-sub">同一会话从旧副本交接到新副本</div></div><span class="live-badge" id="rollBadge">等待演练</span></div>
+      <div class="roll-track" aria-hidden="true"><div class="roll-fill" id="rollFill"></div></div>
+      <div class="cluster">
+        <div class="cluster-pod" id="oldPod"><div class="pod-title"><span>API 副本 A</span><span class="pod-version">v0.1.0</span></div><div class="pod-status" id="oldPodStatus">Running · 持有待批会话</div></div>
+        <div class="cluster-pod" id="newPod"><div class="pod-title"><span>API 副本 B</span><span class="pod-version">v0.1.1</span></div><div class="pod-status" id="newPodStatus">Not created</div><div class="pod-meta">使用同一组共享后端</div></div>
+      </div>
+      <div class="session-handoff"><div class="handoff-top"><strong id="sessionState">awaiting_permission</strong><span id="sessionOwner">副本 A</span></div><div class="handoff-path">tenant-a:alice / ticket-agent-v1 / s-demo-01 / workspace-w01</div></div>
+      <div class="console-log" id="rollLog" aria-live="polite">$ 初始状态：A 收到报告发布审批请求
+$ PostgreSQL 已保存会话与工具调用，客户端保持 SSE 订阅</div>
+      <div class="console-controls"><button id="rollPrev" aria-label="上一步">← 上一步</button><button class="primary" id="rollPlay">播放</button><button id="rollNext" aria-label="下一步">下一步 →</button><button id="rollReset">重置</button></div>
+      <div class="console-foot" id="rollFoot">演示解释状态交接，不连接真实集群，也不构成生产 SLA 证明。</div>
+    </div><p>摘流之后还要留出收尾时间。一个已经送到下游的写请求，可能在 Pod 退出前拿不到响应。先记录会话、回复和操作号，再查回执，才能决定是否重试。强制终止后，尚在内存里的协程和模型输出都无法从历史记录中重建。</p><div class="equation"><b>终止宽限期</b><span>网关传播时间 ＋ 在途请求收尾预算 ＋ 状态与卷关闭时间 ＋ 安全余量</span></div><p>用真实模型、工具调用的尾部延迟和卷关闭耗时来校准这段预算，并给超时任务安排明确处置。只在 <code>preStop</code> 里等待几秒，既看不到活跃请求，也无法判断文件是否写完。</p><details><summary>按顺序查看八个发布控制点</summary><div class="details-body"><ol class="release-sequence">
+      <li><b>快照与兼容检查</b><p>备份 PostgreSQL、Redis 所需持久状态、工作区卷和签名材料；在隔离副本验证迁移与新版本启动。</p></li>
+      <li><b>执行独占迁移 Job</b><p>等待 Job Complete，服务副本不自动建表。扩展表只做向后兼容的 expand 变更。</p></li>
+      <li><b>启动新副本</b><p>新镜像使用相同共享后端、身份命名空间与下载密钥；初始化完成后才允许 readiness 通过。</p></li>
+      <li><b>加入服务池并灰度</b><p>maxSurge=1、maxUnavailable=0；新业务使用独立 Agent ID，旧会话不被强制迁移。</p></li>
+      <li><b>旧副本摘流</b><p>先将 readiness 切为失败并阻止新任务，再等待网关 Endpoint 更新。preStop sleep 只能提供传播缓冲。</p></li>
+      <li><b>有界完成在途工作</b><p>跟踪活跃请求，等待持久化与资源关闭；超时后按已提交状态终止并标记需核实的副作用。</p></li>
+      <li><b>旧进程退出</b><p>terminationGracePeriodSeconds 覆盖摘流传播、在途收尾、存储写入和余量，PDB 避免并发主动驱逐。</p></li>
+      <li><b>跨副本业务复核</b><p>在另一副本完成待批确认、中断、历史与 SSE 续读、工作区回读、报告下载，再推进下一副本。</p></li>
+    </ol></div></details></section><section id="stream"><h2>断线后，从哪里接着读</h2><p>A 退出时，浏览器与它之间的 SSE 连接会断开。此时最容易造成重复执行的动作，是把原来的提问再发一次。客户端可以先读取持久消息，再查会话状态，最后用历史响应里的游标接回事件流。</p><ol class="read-order"><li><code>GET /messages</code><span>先渲染已提交的消息，同时保存服务端返回的 <code>event_cursor</code>。</span></li><li><code>GET /status</code><span>区分执行中、等待审批和空闲，让界面回到对应状态。</span></li><li><code>GET /stream?after=…</code><span>用游标衔接缓冲事件与实时流，按事件和消息标识去重。</span></li></ol><p>回放缓冲有容量上限。断开太久时，要重新核对持久消息与会话状态。浏览器端若需发送 Bearer 头，可使用支持该请求头的流式客户端；网关也需要关闭代理缓冲，才能把每个事件及时送到页面。</p><details><summary>查看 JavaScript 续读示例</summary><div class="details-body"><div class="code-box" style="--d:80ms"><div class="code-head"><span>JavaScript · 原生续读逻辑示意</span><button class="copy-btn" data-copy="streamCode">复制</button></div><div class="code-scroll"><pre id="streamCode">const history = await api.get(
+  `/sessions/${sessionId}/messages`,
+  { params: { agent_id: agentId } }
+);
+const { messages, event_cursor } = history.data;
+renderOnce(messages);
+const status = await api.get(
+  `/sessions/${sessionId}/status`,
+  { params: { agent_id: agentId } }
+);
+renderStatus(status.data);
+
+// after 使用服务端游标；空游标也要按协议处理
+const stream = new EventSource(
+  `${baseUrl}/sessions/${sessionId}/stream` +
+  `?agent_id=${agentId}&amp;after=${event_cursor ?? ''}`
+);
+
+// 生产客户端若不能给 EventSource 加 Bearer 头，
+// 使用支持 Authorization 的 fetch 流式客户端。</pre></div></div></div></details></section><section id="failover"><h2>遇到故障，先查什么</h2><p>看到超时，先问已有哪一笔写入可以核实。待批记录已经入库，B 就能继续确认；外部工具已经执行却丢了响应，则要用原操作号查单。若下游没有可查询的回执，保留现场交给业务人员核实，贸然重发可能会重复产生副作用。</p><div class="scenario-layout">
+    <div class="scenario-list" role="tablist" aria-label="故障场景"><button class="scenario-button selected" data-scenario="approval" role="tab" aria-selected="true">待批时副本退出</button><button class="scenario-button" data-scenario="sse" role="tab" aria-selected="false">SSE 连接中断</button><button class="scenario-button" data-scenario="volume" role="tab" aria-selected="false">工作区卷不可用</button><button class="scenario-button" data-scenario="timeout" role="tab" aria-selected="false">写工具响应超时</button><button class="scenario-button" data-scenario="backend" role="tab" aria-selected="false">SQL 或 Redis 异常</button></div>
+    <div class="scenario-detail"><div class="scenario-head"><div><h3 id="scenarioTitle">待批时副本退出</h3><span class="status ok" id="scenarioBadge">可跨副本继续</span></div></div><p id="scenarioDesc">权限请求已持久化时，另一副本可以读取 awaiting_permission 和原始工具调用。客户端无需新建会话。</p><div class="scenario-flow" id="scenarioFlow"><div class="scenario-node">A 持久化待批状态</div><div class="scenario-node">A 退出或连接断开</div><div class="scenario-node">B 读取同一会话</div><div class="scenario-node">B 确认并继续</div></div><div class="runbook"><div><b>用户与客户端动作</b><span id="scenarioAction">重新读取会话状态和消息；保留原 reply_id 与 tool_call，再提交确认结果。</span></div><div><b>验收证据</b><code id="scenarioEvidence">tests/test_service.py:84-200</code></div></div><div class="callout info" id="scenarioNote"><strong>边界</strong><p>仅已持久化的待批状态可以这样恢复；未落库的模型流和局部执行现场不在保证范围内。</p></div></div>
+  </div></section><section id="config"><h2>配置、迁移与回滚</h2><p>从发布前的一份可恢复快照开始。先在隔离环境恢复数据库和工作区，再运行独占迁移 Job。这个版本先做增加表或可空字段一类的兼容修改，给新旧代码留出共同工作的窗口。旧版本完全退出支持窗口后，再用后续发布删除旧结构。</p><p>API 副本统一连接、身份和签名配置。建议用 <code>maxSurge: 1</code>、<code>maxUnavailable: 0</code> 显式表达滚动策略，并为额外副本预留调度资源。下面的环境变量来自原方案，滚动补丁是待联调的示例，依赖应用实现摘流。</p><div class="config-block"><div class="tabbar" role="tablist" aria-label="配置模板"><button class="selected" data-config="env" role="tab" aria-selected="true">生产环境</button><button data-config="rollout" role="tab" aria-selected="false">滚动发布补丁</button><button data-config="gateway" role="tab" aria-selected="false">网关约束</button><button data-config="scheduler" role="tab" aria-selected="false">调度角色</button></div><div class="config-section active" id="cfg-env">
+    <h3 class="panel-title">生产环境设置</h3>
+    <div class="config-layout"><div class="code-box"><div class="code-head"><span>Secret 键与 ConfigMap · 不写入真实凭据</span><button class="copy-btn" data-copy="envCode">复制</button></div><div class="code-scroll"><pre id="envCode"># ConfigMap：非敏感配置
+HARNESS_ENVIRONMENT: production
+HARNESS_WORKSPACE: k8s
+HARNESS_SCHEDULER: "false"
+HARNESS_SANDBOX_NAMESPACE: &lt;已配置的工作区命名空间&gt;
+HARNESS_SANDBOX_SERVICE_ACCOUNT: workspace
+HARNESS_SANDBOX_STORAGE_CLASS: &lt;企业存储类&gt;
+HARNESS_ALLOWED_ORIGINS: '["https://agent.example.com"]'
+HARNESS_TRACE: "true"  # 还需配置 OTel SDK provider 与 Collector
+
+# Secret harness-connections：由企业密钥系统注入
+HARNESS_DATABASE_URL: postgresql+asyncpg://…
+HARNESS_REDIS_URL: redis://…
+HARNESS_DOWNLOAD_SECRET: &lt;至少 32 字符，所有副本一致&gt;
+HARNESS_OIDC_ISSUER: https://…
+HARNESS_OIDC_AUDIENCE: …
+HARNESS_OIDC_JWKS_URL: https://…</pre></div></div><div class="config-notes"><div class="config-note"><b>启动校验与密钥边界</b>生产环境强制 PostgreSQL、Redis、隔离工作区、HTTPS OIDC 和共享下载密钥。Local RAG 仅限单本地进程。此处只保留键名，真实凭据由部署环境注入。</div></div></div>
+  </div><div class="config-section" id="cfg-rollout">
+    <div class="config-layout"><div class="code-box"><div class="code-head"><span>YAML · 建议合并到 deploy/api.yaml 后联调</span><button class="copy-btn" data-copy="rolloutCode">复制</button></div><div class="code-scroll"><pre id="rolloutCode">spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    spec:
+      terminationGracePeriodSeconds: 90  # 示例，按压测签收
+      containers:
+        - name: api
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 3
+            timeoutSeconds: 3
+            failureThreshold: 2
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 5"]
+          # 应用还需实现：draining → 拒绝新任务 → 在途收尾
+
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: harness-api
+  namespace: harness
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: harness-api}</pre></div></div><div class="config-notes"><div class="config-note"><b>为什么显式写出</b>显式约定发布期间的容量，让副本数变化时仍能评审可用性预算。</div><div class="config-note"><b>90 秒只是占位</b>真实宽限期由在途任务 P99、传播延迟、存储写入和卷关闭共同决定。</div><div class="config-note"><b>PDB 不防节点宕机</b>它限制主动驱逐，不替代多节点调度、反亲和与基础设施高可用。</div></div></div>
+    <div class="callout"><strong>仍需应用改动</strong><p>当前 /readyz 没有 draining 分支。只合并 YAML 不能证明旧副本会停止接新任务，也不能保证在途调用完成持久化。</p></div>
+  </div><div class="config-section" id="cfg-gateway">
+    <div class="config-layout"><div class="code-box"><div class="code-head"><span>Nginx 语义示例 · 按企业网关等价实现</span><button class="copy-btn" data-copy="gatewayCode">复制</button></div><div class="code-scroll"><pre id="gatewayCode">location / {
+    proxy_pass http://harness-api;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+
+    # SSE：关闭缓冲，超时按真实模型与心跳策略签收
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 300s;  # 示例，不是通用推荐值
+
+    # 外部身份头必须由网关清理；只接受已验证身份链路
+    proxy_set_header X-User-ID "";
+}
+
+# 访问日志不要记录 /workspace/files 的 token 查询串。
+# API、SSE、下载都使用相同 OIDC owner 映射。</pre></div></div><div class="config-notes"><div class="config-note"><b>长连接逐个验收</b>网关、Ingress、Service Mesh 和 CDN 的任一层都可能缓冲或提前关闭 SSE。</div><div class="config-note"><b>身份不能靠客户端头</b>当前服务会清理外部身份表示；生产必须使用已验证 JWT。</div><div class="config-note"><b>日志默认脱敏</b>不记录用户正文、工具参数、下载 token、凭据和密钥。</div></div></div>
+  </div><div class="config-section" id="cfg-scheduler">
+    <div class="config-layout"><div class="code-box"><div class="code-head"><span>YAML · 可选单副本调度角色</span><button class="copy-btn" data-copy="schedulerCode">复制</button></div><div class="code-scroll"><pre id="schedulerCode">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: harness-scheduler
+  namespace: harness
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # 避免新旧调度所有者重叠
+  template:
+    spec:
+      containers:
+        - name: scheduler
+          image: &lt;与 API 兼容的已发布镜像摘要&gt;
+          envFrom:
+            - configMapRef: {name: harness-config}
+            - secretRef: {name: harness-connections}
+          env:
+            - name: HARNESS_SCHEDULER
+              value: "true"
+# API 副本保持 HARNESS_SCHEDULER=false。
+# 启用前验证共享后端、单所有者语义和重复触发测试。</pre></div></div><div class="config-notes"><div class="config-note"><b>默认关闭</b>当前项目默认不启用调度器，页面创建计划不代表一定有进程自动执行。</div><div class="config-note"><b>独立角色</b>Cron 需要时单独部署一个所有者，不与双 API 同时开启。</div><div class="config-note"><b>渠道与索引同理</b>按各任务的所有权拆分 worker，不让每个 API 副本重复承担独占职责。</div></div></div>
+  </div></div><p>需要回滚时，先检查旧代码是否还能读取新写入的记录。结构兼容，可以把流量切回旧镜像；若数据格式已经不兼容，应停止切流，在隔离环境验证快照与卷的恢复点。新 Agent 配置使用独立 ID 灰度，旧会话仍沿用创建时的配置。</p><details><summary>发布前要冻结的兼容面</summary><div class="details-body"><ul class="compat-list"><li>镜像摘要、uv.lock 与 Python 依赖版本</li><li>官方 Alembic 版本与扩展表显式迁移版本</li><li>owner / agent_id / session_id / workspace_id 语义</li><li>SessionConfig、AgentState 与消息格式</li><li>Redis key 空间、队列与事件协议</li><li>下载 token 的 audience、claim 与共享密钥</li><li>Workspace 标记、文件路径和报告回执格式</li></ul></div></details></section><section id="checklist"><h2>怎样验收一次发布</h2><p>最后，把最初那次审批完整走一遍。让 A 接单并停在待批阶段，摘除 A，在 B 上用原会话批准，再下载报告核对摘要。同一批演练还要覆盖拒绝、中断、卷挂错和响应丢失。把会话标识、操作号、卷标记与摘要放在一起，才能定位交接在哪一步出了问题。</p><details><summary>查看发布观察点与停止条件</summary><div class="details-body"><div class="table-wrap" style="margin-top:16px"><table class="min-table"><thead><tr><th>发布观察点</th><th>继续条件</th><th>停止与回退条件</th><th>必要证据</th></tr></thead><tbody>
+    <tr><td><b>新副本就绪</b></td><td>SQL 与 Redis 检查通过，身份配置一致</td><td>依赖错误、配置校验失败、密钥不一致</td><td>readiness、启动日志、镜像摘要</td></tr>
+    <tr><td><b>旧副本摘流</b></td><td>新任务不再进入，活跃请求持续下降</td><td>长时仍有新任务或收尾超出宽限</td><td>Endpoint、draining、活跃请求记录</td></tr>
+    <tr><td><b>跨副本会话</b></td><td>待批确认、拒绝、中断和历史读取正确</td><td>重复执行、409 异常、待批状态丢失</td><td>session、reply、tool_call 关联记录</td></tr>
+    <tr><td><b>工作区与下载</b></td><td>原卷重挂，文件大小与 SHA-256 一致</td><td>标记不匹配、空卷、半写文件或摘要变化</td><td>workspace_id、卷标识、回执与摘要</td></tr>
+  </tbody></table></div><p>可按版本关联就绪状态、活跃请求数、摘流耗时，以及工作区标记和报告摘要的校验结果。具体指标与阈值需要在部署环境中接入并测量。</p></div></details><details><summary>上线验收清单 · 18 项</summary><div class="details-body"><div class="checks-shell"><div class="checks-head"><strong>生产发布准备度</strong><span class="checks-count" id="checksCount">0 / 18 已签收</span></div><div class="progress-track" aria-hidden="true"><div class="progress-fill" id="progressFill"></div></div><p class="checks-help">建议将未完成项复制到发布工单，并为每一项附测试记录、日志或截图。</p><div class="checklist" id="checkItems"></div><div class="checks-actions"><button class="btn subtle small-btn" id="copyChecks">复制未完成项</button><button class="btn subtle small-btn" id="downloadChecks">导出验收 Markdown</button><button class="btn subtle small-btn" id="resetChecks">重置进度</button></div></div></div></details><details><summary>项目代码与本地验收记录</summary><div class="details-body"><div class="source-grid">
+    <div class="source-card"><b>服务装配与就绪</b><code>src/super_agent/app.py:47-174</code><span>SQL、Redis、原生服务、生命周期、/readyz 与身份边界。</span></div>
+    <div class="source-card"><b>生产配置校验</b><code>src/super_agent/settings.py:46-74</code><span>PostgreSQL、Redis、OIDC、隔离工作区和共享密钥约束。</span></div>
+    <div class="source-card"><b>工作区与错卷保护</b><code>src/super_agent/workspaces.py:22-112</code><span>Local / Docker / K8s 后端、PER_SESSION、PVC 与标记核验。</span></div>
+    <div class="source-card"><b>业务幂等与报告提交</b><code>src/super_agent/plugins.py:52-154</code><span>期望修订、操作回执、SQL 提交标记、文件回读与摘要。</span></div>
+    <div class="source-card"><b>跨副本下载</b><code>src/super_agent/exports.py:84-155</code><span>60 秒 token、owner 与路径绑定、会话检查和内容验证。</span></div>
+    <div class="source-card"><b>双副本集成测试</b><code>tests/test_service.py:84-200</code><span>A 提交，B 审批、拒绝或中断；A 签发，B 下载。</span></div>
+    <div class="source-card"><b>工作区故障测试</b><code>tests/test_workspace.py:27-94</code><span>缺卷恢复、半写失败、并发工单更新与回执。</span></div>
+    <div class="source-card"><b>当前部署模板</b><code>deploy/api.yaml:1-36 · deploy/migration-job.yaml:1-18</code><span>双副本、readiness、Service 与独立迁移 Job。</span></div>
+    <div class="source-card"><b>部署与恢复手册</b><code>deploy/README.md:1-20</code><span>上线步骤、跨节点验收、备份、恢复、回滚与观测。</span></div>
+    <div class="source-card"><b>本地验收记录</b><code>docs/acceptance.md:3-56</code><span>测试证据、工作区容量样本和仍未覆盖的生产环境项。</span></div>
+  </div></div></details><p>截至原方案记录日期，跨实例审批与文件校验已有本地测试记录。真实集群中的节点故障、跨节点卷重挂、共享数据库与 Redis 的故障切换，仍需在部署环境验证。这些结果决定了服务能对用户承诺怎样的恢复时间与数据边界。</p></section></article></div></main><footer class="wrap"><span>SuperAgent 工程笔记</span><a href="#top">回到页首 ↑</a></footer><script>
+(function(){
+'use strict';
+const $=(selector,root=document)=>root.querySelector(selector);
+const $$=(selector,root=document)=>Array.from(root.querySelectorAll(selector));
+const escapeHtml=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+
+async function copyText(text,button){
+  try{
+    await navigator.clipboard.writeText(text);
+  }catch(error){
+    const area=document.createElement('textarea');
+    area.value=text;area.style.position='fixed';area.style.opacity='0';
+    document.body.appendChild(area);area.select();
+    try{document.execCommand('copy')}catch(ignored){}
+    area.remove();
+  }
+  if(button){const old=button.textContent;button.textContent='已复制';setTimeout(()=>{button.textContent=old},1500)}
+}
+$$('.copy-btn').forEach(button=>button.addEventListener('click',()=>{const target=$('#'+button.dataset.copy);if(target)copyText(target.innerText,button)}));
+
+const chapters = [...document.querySelectorAll('article > section')];
+const navLinks = [...document.querySelectorAll('#toc nav a')];
+const toc = document.querySelector('#toc');
+const narrow = window.matchMedia('(max-width: 820px)');
+function sizeToc() { toc.open = !narrow.matches; }
+sizeToc();
+narrow.addEventListener('change', sizeToc);
+document.querySelector('#toContents').addEventListener('click', () => { toc.open = true; });
+navLinks.forEach(link => link.addEventListener('click', () => {
+  if (narrow.matches) toc.open = false;
+}));
+function markChapter() {
+  const active = chapters.filter(section => section.getBoundingClientRect().top < innerHeight * 0.32).pop() || chapters[0];
+  navLinks.forEach(link => {
+    if (link.hash === '#' + active.id) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  });
+}
+window.addEventListener('scroll', markChapter, {passive:true});
+markChapter();
+let closedForPrint = [];
+window.addEventListener('beforeprint', () => {
+  closedForPrint = [...document.querySelectorAll('article details:not([open])')];
+  closedForPrint.forEach(el => { el.open = true; });
+});
+window.addEventListener('afterprint', () => closedForPrint.forEach(el => { el.open = false; }));
+
+const rollout=[
+  {badge:'等待演练',badgeClass:'',old:'Running · 持有待批会话',fresh:'Not created',oldClass:'',newClass:'',state:'awaiting_permission',owner:'副本 A',log:'$ 初始状态：A 收到报告发布审批请求\n$ PostgreSQL 已保存会话与工具调用，客户端保持 SSE 订阅',foot:'待批状态已持久化；新副本尚未创建。'},
+  {badge:'兼容迁移完成',badgeClass:'wait',old:'Running · 持续服务',fresh:'Image pulled',oldClass:'',newClass:'',state:'awaiting_permission',owner:'副本 A',log:'$ migration Job Complete：共享表结构保持向后兼容\n$ 旧副本继续接单，新镜像使用相同身份与存储命名空间',foot:'先验证迁移，再启动新代码；不在每个 API 副本自动建表。'},
+  {badge:'新副本就绪',badgeClass:'good',old:'Running · 持续服务',fresh:'Ready · 尚未接流',oldClass:'',newClass:'ready',state:'awaiting_permission',owner:'副本 A',log:'$ B 启动完成：SQL 与 Redis readiness 通过\n$ B 下载签名密钥、OIDC 与工作区配置与 A 一致',foot:'readiness 通过后才允许加入 Service。'},
+  {badge:'双版本服务',badgeClass:'good',old:'Serving',fresh:'Serving · 新请求可进入',oldClass:'',newClass:'ready',state:'awaiting_permission',owner:'A / B 均可读取',log:'$ Service 将 B 加入 Endpoint\n$ 新旧版本并行，旧会话继续使用原 Agent ID 与 workspace_id',foot:'此阶段要求消息、状态和数据库结构双向兼容。'},
+  {badge:'旧副本摘流',badgeClass:'wait',old:'Draining · 拒绝新任务',fresh:'Serving',oldClass:'draining',newClass:'ready',state:'awaiting_permission',owner:'副本 B 可接续',log:'$ A readiness → 503，应用停止接收新任务\n$ 等待网关传播；客户端 SSE 开始按游标重连',foot:'摘流不是单纯 sleep；必须观察新任务不再进入 A。'},
+  {badge:'有界收尾',badgeClass:'wait',old:'Finalizing · 保存并关闭',fresh:'Serving',oldClass:'draining',newClass:'ready',state:'awaiting_permission',owner:'副本 B 可接续',log:'$ A 活跃请求计数下降，已提交待批状态保持不变\n$ 超时项记录 session / reply / operation_id，禁止盲目重放',foot:'宽限期覆盖在途请求、持久化和资源关闭。'},
+  {badge:'旧副本退出',badgeClass:'good',old:'Terminated',fresh:'Serving · 唯一活跃副本',oldClass:'down',newClass:'ready',state:'awaiting_permission',owner:'副本 B',log:'$ A 完成资源关闭并退出\n$ B 通过同一 owner / agent / session 读取原待批调用',foot:'用户连接可能已断开，但会话和审批语义仍保留。'},
+  {badge:'跨副本确认',badgeClass:'good',old:'Terminated',fresh:'Processing confirmation',oldClass:'down',newClass:'ready',state:'running',owner:'副本 B',log:'$ 客户端向 B 提交原 reply_id 与 tool_call 的确认结果\n$ B 校验通过，恢复 ReAct 执行并调用 publish_report',foot:'这里复用当前项目已验证的跨副本审批语义。'},
+  {badge:'会话交付完成',badgeClass:'good',old:'Terminated',fresh:'Idle · 结果可下载',oldClass:'down',newClass:'ready',state:'idle · report committed',owner:'副本 B',log:'$ 报告写入原工作区并回读 SHA-256，SQL 回执提交\n$ 客户端从 B 获取历史、产物与后续下载；演练完成',foot:'业务服务连续，会话已提交状态连续；原 TCP 连接没有迁移。'}
+];
+let rollIndex=0,rollTimer=null;
+function renderRoll(index){
+  rollIndex=Math.max(0,Math.min(rollout.length-1,index));
+  const item=rollout[rollIndex];
+  $('#rollBadge').textContent=item.badge;$('#rollBadge').className='live-badge '+item.badgeClass;
+  $('#oldPodStatus').textContent=item.old;$('#newPodStatus').textContent=item.fresh;
+  $('#oldPod').className='cluster-pod '+item.oldClass;$('#newPod').className='cluster-pod '+item.newClass;
+  $('#sessionState').textContent=item.state;$('#sessionOwner').textContent=item.owner;
+  $('#rollLog').textContent=item.log;$('#rollFoot').textContent=item.foot;
+  $('#rollFill').style.width=((rollIndex+1)/rollout.length*100)+'%';
+  $('#rollPrev').disabled=rollIndex===0;$('#rollNext').disabled=rollIndex===rollout.length-1;
+
+}
+function stopRoll(){if(rollTimer){clearInterval(rollTimer);rollTimer=null}$('#rollPlay').textContent='播放';renderRoll(rollIndex)}
+function startRoll(){
+  if(rollTimer){stopRoll();return}
+  if(rollIndex===rollout.length-1)renderRoll(0);
+  $('#rollPlay').textContent='暂停';
+  rollTimer=setInterval(()=>{if(rollIndex>=rollout.length-1){stopRoll();return}renderRoll(rollIndex+1);if(rollIndex===rollout.length-1)stopRoll()},1500);
+}
+$('#rollPlay').addEventListener('click',startRoll);
+$('#rollPrev').addEventListener('click',()=>{stopRoll();renderRoll(rollIndex-1)});
+$('#rollNext').addEventListener('click',()=>{stopRoll();renderRoll(rollIndex+1)});
+$('#rollReset').addEventListener('click',()=>{stopRoll();renderRoll(0)});renderRoll(0);
+
+const architecture={
+  steady:{title:'任意健康副本都能接续已提交状态',desc:'两个副本使用同一数据库、总线和下载签名密钥。客户端以原生 agent_id 与 session_id 定位会话，不依赖 Pod 本地身份。',points:['PostgreSQL 是长期记录权威','Redis 协调同会话执行与通知','工作区卷保存文件和卸载内容'],a:['','Serving'],b:['','Serving']},
+  rolling:{title:'新旧副本并行，但共享协议必须兼容',desc:'新副本就绪后加入服务池，旧副本先摘流再收尾。业务客户端可以重连到任意健康副本，原 Agent ID 与工作区绑定不变。',points:['maxSurge=1，maxUnavailable=0','先 expand，再切换，后续 contract','摘流与在途收尾需要新增应用保障'],a:['old','Draining'],b:['new','Ready']},
+  fault:{title:'单副本故障退化为容量事件，不应变成会话丢失',desc:'故障副本上的连接会断开，其他副本继续服务。客户端先读取状态和历史再续接；未提交副作用必须核实，不能简单重放。',points:['剩余副本承担全部流量，容量需有余量','已持久化待批状态可跨副本继续','SIGKILL 不执行任何收尾 Hook'],a:['fault','Unavailable'],b:['new','Serving']}
+};
+$$('[data-arch]').forEach(button=>button.addEventListener('click',()=>{
+  const item=architecture[button.dataset.arch];
+  $$('[data-arch]').forEach(other=>{const selected=other===button;other.classList.toggle('selected',selected);other.setAttribute('aria-selected',String(selected))});
+  $('#archTitle').textContent=item.title;$('#archDesc').textContent=item.desc;
+  $('#archPoints').innerHTML=item.points.map(point=>`<li>${escapeHtml(point)}</li>`).join('');
+  $('#archA').className='arch-pod '+item.a[0];$('#archAStatus').textContent=item.a[1];
+  $('#archB').className='arch-pod '+item.b[0];$('#archBStatus').textContent=item.b[1];
+}));
+
+const lifecycle=[
+ {short:'提交到副本 A',title:'提交到副本 A',desc:'客户端通过 POST /chat/ 提交输入，服务返回 queued 和 queue_item_id。若响应丢失，先查状态和消息，确认尚未受理后再重试。',method:'POST /chat/ → queued + queue_item_id',tip:'客户端保存 queue_item_id，不把 HTTP 超时直接等同于未受理',source:'README.md:42-49；tests/test_service.py:94-99'},
+ {short:'Redis 协调执行',title:'Redis 协调同会话执行',desc:'生产副本共享 RedisMessageBus。会话锁、持久 FIFO、唤醒和取消信号让另一实例能参与同一会话，而不是依赖 A 的进程内队列。',method:'RedisMessageBus(connection_pool=pool)',tip:'Redis 的持久化、故障切换、内存与回放窗口必须单独验收',source:'src/super_agent/app.py:61-67；enterprise-harness-plan.md:147-153'},
+ {short:'载入状态与卷',title:'载入原会话与原工作区',desc:'服务按 owner、agent_id、session_id 读取 SessionConfig，再按保存的 workspace_id 打开工作区。SQL 与卷内随机标记一致才允许继续。',method:'storage.get_session → manager.get_workspace',tip:'恢复历史与恢复文件是两条独立链路，必须都成功',source:'src/super_agent/workspaces.py:83-112；src/super_agent/exports.py:18-22'},
+ {short:'推理与待批',title:'ReAct 执行到权限确认点',desc:'查询工具只读放行，publish_report 进入权限决策。需要确认时，框架保存 reply_id、原始 tool_call 和 awaiting_permission，客户端通过 SSE 获得审批请求。',method:'WorkspaceTools.list_tools → REQUIRE_USER_CONFIRM',tip:'待批状态落库后才具有跨副本恢复基础',source:'src/super_agent/plugins.py:52-64；tests/test_service.py:99-110'},
+ {short:'副本 B 读取',title:'副本 B 读取同一待批调用',desc:'B 使用同一 owner、Agent 和 Session 查询状态与消息，拿到未修改的 reply_id 和 tool_call。篡改参数或伪造建议规则会被拒绝。',method:'GET /status + GET /messages',tip:'客户端必须保留原调用对象，不自行重组一个相似请求',source:'tests/test_service.py:99-156'},
+ {short:'副本 B 确认',title:'副本 B 确认并恢复执行',desc:'审批结果作为 USER_CONFIRM_RESULT 再次提交到原 /chat/。B 校验后继续 ReAct，拒绝或中断则不应产生报告回执。',method:'POST /chat/ · USER_CONFIRM_RESULT',tip:'批准、拒绝和中断都要做跨副本回归',source:'README.md:44-47；tests/test_service.py:124-199'},
+ {short:'提交报告下载',title:'提交报告并跨副本下载',desc:'报告先写工作区并回读校验，SQL 回执作为发布标记。A 或 B 都可签发短期 token，另一副本验签后再次核对大小和 SHA-256。',method:'publish_report → download-token → GET /workspace/files',tip:'文件或摘要不匹配返回 409，不把损坏内容交付给用户',source:'src/super_agent/plugins.py:66-95；src/super_agent/exports.py:84-155'}
+];
+let lifeIndex=0;
+$('#lifeSteps').innerHTML=lifecycle.map((item,index)=>`<li><button class="step-button ${index===0?'selected':''}" data-life="${index}">${escapeHtml(item.short)}</button></li>`).join('');
+function renderLife(index){
+  lifeIndex=Math.max(0,Math.min(lifecycle.length-1,index));const item=lifecycle[lifeIndex];
+  $('#lifeTitle').textContent=item.title;$('#lifeDesc').textContent=item.desc;$('#lifeMethod').textContent=item.method;$('#lifeTip').textContent=item.tip;$('#lifeSource').textContent='依据：'+item.source;$('#lifeCount').textContent=(lifeIndex+1)+' / '+lifecycle.length;
+  $$('[data-life]').forEach(button=>button.classList.toggle('selected',Number(button.dataset.life)===lifeIndex));
+  $('#lifePrev').disabled=lifeIndex===0;$('#lifeNext').disabled=lifeIndex===lifecycle.length-1;
+}
+$$('[data-life]').forEach(button=>button.addEventListener('click',()=>renderLife(Number(button.dataset.life))));
+$('#lifePrev').addEventListener('click',()=>renderLife(lifeIndex-1));$('#lifeNext').addEventListener('click',()=>renderLife(lifeIndex+1));renderLife(0);
+
+const scenarios={
+ approval:{title:'待批时副本退出',badge:'可跨副本继续',badgeClass:'ok',desc:'权限请求已持久化时，另一副本可以读取 awaiting_permission 和原始工具调用。客户端无需新建会话。',flow:['A 持久化待批状态','A 退出或连接断开','B 读取同一会话','B 确认并继续'],action:'重新读取会话状态和消息；保留原 reply_id 与 tool_call，再提交确认结果。',evidence:'tests/test_service.py:84-200',note:'仅已持久化的待批状态可以这样恢复；未落库的模型流和局部执行现场不在保证范围内。'},
+ sse:{title:'SSE 连接中断',badge:'重连续读',badgeClass:'ok',desc:'连接中断不直接代表任务失败。历史消息已经持久化，暂存事件可按游标回放，任务状态通过独立接口查询。',flow:['读取 messages','读取 status','按 event_cursor 重连','消息与事件去重'],action:'先查队列、状态和历史，不要立刻重发 prompt；使用支持 Bearer token 的流式客户端。',evidence:'README.md:44-49；enterprise-harness-plan.md:106-117',note:'原 TCP 连接与未提交 token 不恢复。回放窗口有边界，长期审计交给批准的日志系统。'},
+ volume:{title:'工作区卷不可用',badge:'阻止写入',badgeClass:'bad',desc:'SQL 绑定与原卷随机标记不匹配时，服务明确报错，避免把空目录当成恢复成功并覆盖历史引用。',flow:['读取 workspace binding','检查原卷标记','暂停会话写工具','恢复原 PVC 并复核'],action:'保留会话，按 workspace_id 找回原卷；恢复后核对卸载引用、报告长度与 SHA-256。',evidence:'src/super_agent/workspaces.py:83-112；tests/test_workspace.py:27-46',note:'不能通过创建同名空卷“修复”。会话删除和卷回收也要按保留期与引用关系处理。'},
+ timeout:{title:'写工具响应超时',badge:'先核实再重试',badgeClass:'warn',desc:'下游可能已执行但响应丢失。当前示例用 owner、session、参数生成操作号并保存唯一回执；真实外部系统需要同样的幂等或查单能力。',flow:['记录 operation_id','查询本地回执','向下游查单','返回原结果或人工核实'],action:'优先用原操作号查询结果。下游无查单能力时显示“需核实”，由业务人员决定后续动作。',evidence:'src/super_agent/plugins.py:111-141；tests/test_workspace.py:77-94',note:'HTTP 超时不是“未执行”的证明。不能假设数据库事务会回滚外部支付、消息或文件副作用。'},
+ backend:{title:'SQL 或 Redis 异常',badge:'副本不就绪',badgeClass:'bad',desc:'当前 /readyz 在 2 秒内检查扩展表与消息总线，异常返回 503。路由应摘除异常副本，但不能牺牲数据一致性继续写入。',flow:['依赖检查失败','readiness 返回 503','网关停止新流量','恢复依赖并验证会话'],action:'区分 SQL、Redis、网络与身份故障；保留错误日志，依赖恢复后执行待批、队列和下载复核。',evidence:'src/super_agent/app.py:148-157；deploy/api.yaml:22-27',note:'探针超时不等于数据已损坏，也不等于在途任务已收尾。生产需要依赖高可用与容量告警。'}
+};
+$$('[data-scenario]').forEach(button=>button.addEventListener('click',()=>{
+  const item=scenarios[button.dataset.scenario];
+  $$('[data-scenario]').forEach(other=>{const selected=other===button;other.classList.toggle('selected',selected);other.setAttribute('aria-selected',String(selected))});
+  $('#scenarioTitle').textContent=item.title;$('#scenarioBadge').textContent=item.badge;$('#scenarioBadge').className='status '+item.badgeClass;$('#scenarioDesc').textContent=item.desc;
+  $('#scenarioFlow').innerHTML=item.flow.map(node=>`<div class="scenario-node">${escapeHtml(node)}</div>`).join('');
+  $('#scenarioAction').textContent=item.action;$('#scenarioEvidence').textContent=item.evidence;$('#scenarioNote').innerHTML=`<strong>边界</strong><p>${escapeHtml(item.note)}</p>`;
+}));
+
+$$('[data-config]').forEach(button=>button.addEventListener('click',()=>{
+  $$('[data-config]').forEach(other=>{const selected=other===button;other.classList.toggle('selected',selected);other.setAttribute('aria-selected',String(selected))});
+  $$('.config-section').forEach(section=>section.classList.toggle('active',section.id==='cfg-'+button.dataset.config));
+}));
+
+$$('[role="tablist"]').forEach(list=>list.addEventListener('keydown',event=>{
+  if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
+  const tabs=$$('[role="tab"]',list);if(!tabs.length)return;
+  const current=tabs.indexOf(document.activeElement);if(current<0)return;
+  event.preventDefault();const direction=['ArrowRight','ArrowDown'].includes(event.key)?1:-1;
+  const next=tabs[(current+direction+tabs.length)%tabs.length];next.focus();next.click();
+}));
+
+const checklist=[
+ ['共享后端已签收','生产 PostgreSQL、Redis 高可用、持久化、备份与故障切换均有实测记录。'],
+ ['身份与密钥一致','所有副本使用同一 OIDC 映射、下载密钥、来源白名单和命名空间。'],
+ ['数据库迁移可恢复','快照已在隔离环境恢复验证；迁移 Job Complete，新旧结构兼容。'],
+ ['工作区跨节点重挂','另一 API 节点可打开同一 workspace_id，文件、标记与卷归属一致。'],
+ ['工作区缓存关闭已演练','一台 API 关闭本地缓存时，另一台使用同一沙箱的行为符合预期。'],
+ ['滚动策略显式配置','maxSurge=1、maxUnavailable=0、PDB 与节点调度策略已评审。'],
+ ['应用摘流真实生效','draining 后新任务不再进入旧副本，网关传播与状态变化可观察。'],
+ ['停机宽限经过压测','终止宽限覆盖在途请求 P99、持久化、卷关闭和安全余量。'],
+ ['跨副本审批通过','A 提交后 B 可批准、拒绝或中断，无重复执行和伪造审批。'],
+ ['SSE 恢复通过','断线后按 messages、status 和 event_cursor 续读，前端无重复最终消息。'],
+ ['在途故障语义明确','输入落库前后重启、SIGTERM、SIGKILL 和响应丢失均有处置记录。'],
+ ['工具副作用可核实','写工具具有幂等键、唯一回执或下游查单能力，不盲目重放。'],
+ ['产物完整可下载','跨副本签发和下载成功，文件长度与 SHA-256 一致，篡改返回 409。'],
+ ['缺卷不会静默写入','卷缺失或标记不匹配时阻止写工具，恢复原卷后历史引用可读。'],
+ ['调度只有一个所有者','Cron 使用独立单副本 Recreate 角色，无新旧调度重叠。'],
+ ['观测与脱敏完成','版本、会话、审批、工作区和下载指标可用，日志无 token 与敏感正文。'],
+ ['回滚路径已演练','兼容回滚切流成功；不兼容变更走隔离恢复，不直接降级共享库。'],
+ ['业务与 SRE 共同签收','真实模型、IdP、容量、故障注入、RPO/RTO 与业务结果均已确认。']
+];
+let done=[];
+try{done=JSON.parse(localStorage.getItem('super-agent-ha-checks-v1')||'[]')}catch(error){}
+if(!Array.isArray(done))done=[];done=done.filter(index=>Number.isInteger(index)&&index>=0&&index<checklist.length);
+function saveChecks(){try{localStorage.setItem('super-agent-ha-checks-v1',JSON.stringify(done))}catch(error){}}
+function renderChecks(){
+  $('#checkItems').innerHTML=checklist.map((item,index)=>`<label class="check-row ${done.includes(index)?'checked':''}"><input type="checkbox" data-check="${index}" ${done.includes(index)?'checked':''}><span><b>${escapeHtml(item[0])}</b><small>${escapeHtml(item[1])}</small></span></label>`).join('');
+  $('#checksCount').textContent=done.length+' / '+checklist.length+' 已签收';$('#progressFill').style.width=(done.length/checklist.length*100)+'%';
+  $$('[data-check]').forEach(input=>input.addEventListener('change',()=>{const index=Number(input.dataset.check);done=input.checked?Array.from(new Set([...done,index])):done.filter(item=>item!==index);saveChecks();renderChecks()}));
+}
+function checklistMarkdown(){const lines=['# Super Agent Harness 上线验收清单','','> 导出结果只代表人工勾选状态，不代表自动化测试或生产发布许可。',''];checklist.forEach((item,index)=>lines.push(`- [${done.includes(index)?'x':' '}] **${item[0]}**：${item[1]}`));lines.push('',`进度：${done.length} / ${checklist.length}`);return lines.join('\n')}
+$('#copyChecks').addEventListener('click',event=>{const pending=checklist.filter((item,index)=>!done.includes(index));copyText(pending.map((item,index)=>`${index+1}. ${item[0]} — ${item[1]}`).join('\n')||'全部检查项均已签收',event.currentTarget)});
+$('#downloadChecks').addEventListener('click',()=>{const blob=new Blob([checklistMarkdown()],{type:'text/markdown;charset=utf-8'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='SuperAgent_高可用上线验收清单.md';document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)});
+$('#resetChecks').addEventListener('click',()=>{done=[];saveChecks();renderChecks()});renderChecks();
+
+$$('.table-wrap table').forEach(table=>{const labels=$$('th',table).map(head=>head.textContent.trim());$$('tbody tr',table).forEach(row=>$$('td',row).forEach((cell,index)=>cell.setAttribute('data-label',labels[index]||'')))});
+
+})();</script></body></html>

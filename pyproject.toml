@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "super-agent-harness"
+version = "0.1.0"
+description = "Enterprise workspace composition for AgentScope Agent Service"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+  "agentscope[service,storage-sql,storage-redis]==2.0.12",
+  "aiosqlite", "asyncpg", "cryptography", "httpx", "pyjwt[crypto]>=2.10,<3",
+  "pydantic-settings>=2.6,<3", "uvicorn",
+]
+
+[project.optional-dependencies]
+local-rag = ["agentscope[vdb-qdrant]==2.0.12"]
+k8s = ["agentscope[workspace-k8s]==2.0.12"]
+docker = ["agentscope[workspace-docker]==2.0.12"]
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio", "fakeredis[lua]", "ruff"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/super_agent"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100

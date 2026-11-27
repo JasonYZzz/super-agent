@@ -1,0 +1,10 @@
+{
+  "verified-viewer-owner-id": [
+    {
+      "kind": "agent",
+      "owner_id": "verified-publisher-owner-id",
+      "resource_id": "published-agent-id",
+      "permission": "read"
+    }
+  ]
+}

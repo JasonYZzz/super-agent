@@ -1,0 +1,52 @@
+# Local runtime data, user workspaces, and generated review assets
+/.runtime/
+/logs/
+.archify/
+.impeccable/
+/SuperAgent_Python_*.pdf
+DBMind_推荐选刊Skill_内部研发交接包*.zip
+推荐选刊内部研发交接/
+*.log
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-*
+*.sqlite3-*
+*.db-*
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+.envrc
+.pypirc
+.npmrc
+.npmrc.local
+*.key
+*.pem
+*.p12
+*.pfx
+/config/grants*.json
+!/config/grants.example.json
+
+# Python and Node dependencies, caches, and build outputs
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+node_modules/
+.pnpm-store/
+dist/
+build/
+*.tsbuildinfo
+
+# Editor and system files
+.idea/
+.vscode/
+.DS_Store
+*.swp
