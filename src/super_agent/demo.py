@@ -28,13 +28,14 @@ def build_demo_app():
 
 
 @contextmanager
-def server(directory, *, web_ui=False, local_rag=True):
+def server(directory, *, web_ui=False, local_rag=True, team_runs=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
         sock.listen()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HARNESS_", "OTEL_"))}
         env["HARNESS_DATA_DIR"] = str(directory)
+        env["HARNESS_TEAM_RUNS"] = str(team_runs).lower()
         if web_ui:
             env["HARNESS_ALLOWED_ORIGINS"] = '["http://127.0.0.1:5173"]'
             env["HARNESS_LOCAL_RAG"] = str(local_rag).lower()

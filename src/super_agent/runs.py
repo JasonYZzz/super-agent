@@ -37,6 +37,10 @@ from .run_files import (
     resolve_local_skill,
 )
 from .run_store import RunStore
+from .team_runs import TeamRuns, reviewable
+from .team_runs import plan as team_plan
+from .team_runs import summary as team_summary
+from .ticket_review import read_tickets
 
 log = logging.getLogger("uvicorn.error.runs")
 
@@ -106,6 +110,7 @@ class ClientTools(BaseModel):
 
 
 class ChatTurn(ClientTools):
+    team_profile: Literal["ticket-review-v1"] | None = None
     session_id: str = Field(min_length=1, max_length=255)
     request_id: str = Field(min_length=1, max_length=128)
     text: str = Field(default="", max_length=32000)
@@ -114,6 +119,7 @@ class ChatTurn(ClientTools):
 
 
 class NewRun(ClientTools):
+    team_profile: Literal["ticket-review-v1"] | None = None
     conversation: bool = False
     attachments: list[Attachment] = Field(default_factory=list, max_length=12)
     goal: str = Field(min_length=1, max_length=32000)
@@ -155,6 +161,17 @@ def public(row):
             for a in data.get("initial_attachments", data["request"].get("attachments", []))
         ],
         "message_ids": data.get("message_ids", []),
+        **(
+            {
+                "team": {
+                    **team_summary(data["team"]),
+                    "filename": data["request"]["attachments"][0]["filename"],
+                },
+                "draft_available": reviewable(row),
+            }
+            if "team" in data
+            else {}
+        ),
         "skill_versions": {name: skill["digest"] for name, skill in data["skills"].items()},
         "plan": data.get("plan", []),
         **{k: row[k] for k in fields},
@@ -192,6 +209,7 @@ class CoreRuns:
         self.files = cfg.data_dir.resolve() / "core-runs"
         self.working = {}
         self.children = set()
+        self.teams = TeamRuns(self)
 
     @staticmethod
     def assistant_id(owner):
@@ -292,6 +310,8 @@ class CoreRuns:
 
     async def submit(self, owner, body, parent=None, admission_hash=None):
         original = body.model_dump()
+        if body.team_profile is None:
+            original.pop("team_profile", None)
         for attachment in original["attachments"]:
             if attachment.get("model_media_type") is None:
                 attachment.pop("model_media_type", None)
@@ -347,6 +367,14 @@ class CoreRuns:
                 raise HTTPException(422, "请选用报告演示技能")
             if REPORT in body.skill_refs and body.skill_refs != [REPORT]:
                 raise HTTPException(422, "报告与其他技能请分别提交")
+            team = None
+            if body.team_profile:
+                if not self.cfg.team_runs:
+                    raise HTTPException(503, "团队协作已暂停接收新委托")
+                if not body.conversation or not body.session_id or body.skill_refs:
+                    raise HTTPException(422, "请在通用助手会话使用工单团队，不可与其他技能混用")
+                rows = await asyncio.to_thread(read_tickets, self, owner, original["attachments"])
+                team = team_plan(owner, rid, rows, body.goal, original["attachments"][0]["asset"])
             aid, sid, wid, session = await self.session(owner, body, rid)
             skills = {}
             skill_error = None
@@ -390,6 +418,8 @@ class CoreRuns:
                 "detail": skill_error or "任务已受理",
                 "deadline": time.time() + self.cfg.run_timeout,
             }
+            if team:
+                data.update(team=team, deadline=time.time() + self.cfg.team_timeout)
             return await self.store.create(
                 {
                     "id": rid,
@@ -415,6 +445,7 @@ class CoreRuns:
         for task in self.working.values():
             task.cancel()
         await asyncio.gather(*self.working.values(), return_exceptions=True)
+        await self.teams.close()
 
     def cost(self, usage):
         return weighted(usage, self.cfg.run_cache_weight)
@@ -465,7 +496,9 @@ class CoreRuns:
 
     async def tick(self, row):
         try:
-            if row["state"] == "canceling":
+            if row["data"].get("team"):
+                await self.teams.tick(row)
+            elif row["state"] == "canceling":
                 await self.settle_cancel(row)
             elif time.time() > row["data"]["deadline"]:
                 await self.store.move(row, "canceling", "任务时限已到，正在结清执行", expired=True)

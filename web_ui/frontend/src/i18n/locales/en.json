@@ -1,4 +1,28 @@
 {
+	"teamReview": {
+		"attachHint": "Ticket review is on. Attach one CSV with ticket_id, expected, actual and evidence columns.",
+		"input": "Source · {{filename}}",
+		"tokens": "{{count}} tokens used",
+		"held": "{{count}} tokens reserved pending reconciliation",
+		"mode": "Ticket review team (CSV)",
+		"avatar": "Animal avatar",
+		"heading": "Ticket review · revision {{revision}} · {{count}} records",
+		"evidence": "Evidence reviewer",
+		"accounting": "Accounting reviewer",
+		"attempt": "Attempt {{count}}",
+		"retry": "Retry member",
+		"preview": "Preview draft",
+		"approve": "Approve publication",
+		"states": {
+			"queued": "Queued",
+			"preparing": "Preparing",
+			"calling": "Reviewing",
+			"passed": "Verified",
+			"failed": "Failed",
+			"unknown": "Awaiting reconciliation",
+			"canceled": "Canceled"
+		}
+	},
 	"composer": {
 		"moreActions": "Add files and tools",
 		"sessionTools": "Session tools",

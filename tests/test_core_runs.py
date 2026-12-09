@@ -336,10 +336,26 @@ def test_replica_process_crashes_with_postgres_redis(tmp_path, report_skill):
             HARNESS_DATA_DIR=str(data),
             HARNESS_DATABASE_URL=f"postgresql+asyncpg://harness@127.0.0.1:{pgport}/postgres",
             HARNESS_REDIS_URL=f"redis://127.0.0.1:{busport}/0",
+            HARNESS_TEAM_RUNS="true",
             HARNESS_REPORT_SKILL_DIR=str(report_skill),
             HARNESS_REPORT_PYTHON=sys.executable,
             SILICONFLOW_API_KEY="offline-fixture",
         )
+
+        # Stall only this test's second CSV inside the provider, after its dispatch CAS.
+        (tmp_path / "crash_demo.py").write_text(
+            "import asyncio\nfrom pathlib import Path\n"
+            "from super_agent.demo import build_demo_app\nfrom super_agent.demo_model import DemoModel\n"
+            "original = DemoModel._call_api\n"
+            "async def delayed(self, model, messages, **kwargs):\n"
+            "    if 'crash-marker' in str(messages[-1].content):\n"
+            "        role = messages[0].content[0].text.splitlines()[0].split('/')[-1]\n"
+            "        with Path('calls-' + role).open('a') as f: f.write('called\\n')\n"
+            "        await asyncio.sleep(90)\n"
+            "    return await original(self, model, messages, **kwargs)\n"
+            "DemoModel._call_api = delayed\n"
+        )
+        env["HARNESS_TEAM_CALL_TIMEOUT"] = "5"
 
         def server():
             address = port()
@@ -348,7 +364,7 @@ def test_replica_process_crashes_with_postgres_redis(tmp_path, report_skill):
                     sys.executable,
                     "-m",
                     "uvicorn",
-                    "super_agent.demo:build_demo_app",
+                    "crash_demo:build_demo_app",
                     "--factory",
                     "--host",
                     "127.0.0.1",
@@ -372,6 +388,92 @@ def test_replica_process_crashes_with_postgres_redis(tmp_path, report_skill):
 
         first, a = server()
         second, b = server()
+        # Both processes see the same owner, immutable member receipts and pending approval.
+        home = a.post("/assistant").raise_for_status().json()
+        credential = (
+            a.post("/credential/", json={"data": {"type": "harness_demo", "name": "team"}})
+            .raise_for_status()
+            .json()
+        )
+        a.patch(
+            "/sessions/" + home["session_id"],
+            params={"agent_id": home["agent_id"]},
+            json={
+                "chat_model_config": {
+                    "model": "demo",
+                    "credential_id": credential["credential_id"],
+                    "type": "harness_demo_model",
+                    "parameters": {},
+                }
+            },
+        ).raise_for_status()
+        source = (
+            a.post(
+                "/run-inputs",
+                files={
+                    "file": ("tickets.csv", b"ticket_id,expected,actual,evidence\nX,5,4,receipt")
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
+        message = {
+            "session_id": home["session_id"],
+            "request_id": "shared-team",
+            "text": "review",
+            "attachments": [source],
+            "team_profile": "ticket-review-v1",
+        }
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(2) as pool:
+            responses = list(
+                pool.map(
+                    lambda api: (
+                        api.post("/assistant/messages", json=message).raise_for_status().json()
+                    ),
+                    (a, b),
+                )
+            )
+        team_id = responses[0]["id"]
+        assert responses[1]["id"] == team_id
+        for _ in range(160):
+            review = b.get("/runs/" + team_id).raise_for_status().json()
+            if review["reason"] == "team_approval":
+                break
+            time.sleep(0.1)
+        assert review["reason"] == "team_approval", review
+        assert review["usage"]["model_calls"] == 2
+        expected_draft = a.get(f"/runs/{team_id}/draft").raise_for_status().content
+        session = (
+            a.post(
+                "/sessions/",
+                json={
+                    "agent_id": home["agent_id"],
+                    "chat_model_config": {
+                        "model": "demo",
+                        "credential_id": credential["credential_id"],
+                        "type": "harness_demo_model",
+                        "parameters": {},
+                    },
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
+        crash = {
+            **message,
+            "session_id": session["session_id"],
+            "text": "crash-marker",
+            "request_id": "interrupted-members",
+        }
+        interrupted = a.post("/assistant/messages", json=crash).raise_for_status().json()["id"]
+        markers = [tmp_path / ("calls-" + role) for role in ("evidence", "accounting")]
+        for _ in range(100):
+            if all(p.is_file() for p in markers):
+                break
+            time.sleep(0.1)
+        assert all(p.is_file() for p in markers)
         digest = (
             a.post("/run-inputs", files={"file": ("sample.csv", b"offline")})
             .raise_for_status()
@@ -404,6 +506,24 @@ def test_replica_process_crashes_with_postgres_redis(tmp_path, report_skill):
             time.sleep(0.1)
         assert (job / "exit.json").is_file()
         _, recovered = server()
+        for _ in range(150):
+            uncertain = recovered.get("/runs/" + interrupted).raise_for_status().json()
+            if uncertain["state"] == "waiting_reconciliation":
+                break
+            time.sleep(0.1)
+        assert {m["state"] for m in uncertain["team"]["members"]} == {"unknown"}
+        assert all(p.read_text().splitlines() == ["called"] for p in markers)
+        approval = {"version": review["version"], "request_id": "publish-once"}
+        for _ in range(2):
+            recovered.post(f"/runs/{team_id}/approve", json=approval).raise_for_status()
+        assert (
+            recovered.get(f"/runs/{team_id}/files", params={"path": "ticket-review.md"})
+            .raise_for_status()
+            .content
+            == expected_draft
+        )
+        team_events = recovered.get(f"/runs/{team_id}/events").raise_for_status().json()
+        assert sum(e["state"] == "succeeded" for e in team_events) == 1
         for _ in range(140):
             if recovered.get("/runs/" + rid).json()["state"] == "succeeded":
                 break

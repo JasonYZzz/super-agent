@@ -8,8 +8,10 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from agentscope.model import ChatUsage
 from fastapi import APIRouter, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
+from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from .conversation import send_turn
@@ -17,6 +19,16 @@ from .run_credentials import credential_requested, run_cipher
 from .run_files import REPORT, digest, freeze, inside
 from .run_store import TERMINAL
 from .runs import ChatTurn, Control, NewRun, body_hash, pending_items, public
+from .team_runs import reviewable
+
+
+class ProviderLedger(BaseModel):
+    operation: str = Field(pattern=r"^[a-f0-9]{32}$")
+    reference: str = Field(min_length=1, max_length=160)
+    model_calls: int = Field(ge=0, le=1)
+    input_tokens: int = Field(ge=0, le=100_000_000)
+    output_tokens: int = Field(ge=0, le=100_000_000)
+    cache_input_tokens: int = Field(default=0, ge=0, le=100_000_000)
 
 
 def run_routes(core):
@@ -94,10 +106,14 @@ def run_routes(core):
         return PlainTextResponse(skill["markdown"], headers={"Cache-Control": "no-store"})
 
     @router.get("/runs/{rid}/attachments/{index}")
-    async def attachment_file(request: Request, rid: str, index: int):
+    async def attachment_file(request: Request, rid: str, index: int, revision: int | None = None):
         row = await owned(request, rid)
         data = row["data"]
         items = data.get("initial_attachments", data["request"].get("attachments", []))
+        if revision is not None:
+            if (data.get("team") or {}).get("revision") != revision:
+                raise HTTPException(409, "工单修订已变化，请刷新")
+            items = data["request"]["attachments"]
         if not 0 <= index < len(items):
             raise HTTPException(404, "附件不存在")
         item = items[index]
@@ -107,9 +123,14 @@ def run_routes(core):
         target = core.files / "inputs" / request.state.principal.owner / asset
         if not target.is_file():
             raise HTTPException(404, "附件不存在")
-        return FileResponse(target, filename=Path(item["filename"]).name,
-                            media_type="application/octet-stream",
-                            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+        if revision is not None and digest(target) != asset:
+            raise HTTPException(409, "工单摘要不符")
+        return FileResponse(
+            target,
+            filename=Path(item["filename"]).name,
+            media_type="application/octet-stream",
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
 
     def delivery_path(row, path, expected):
         if row["data"]["result"].get("kind") == "workspace":
@@ -203,6 +224,71 @@ def run_routes(core):
             raise HTTPException(409, "执行状态已更新，请刷新后重试")
         return public(updated)
 
+    @router.get("/runs/{rid}/draft")
+    async def team_draft(request: Request, rid: str):
+        row = await owned(request, rid)
+        key = row["data"].get("draft")
+        if not row["data"].get("team") or not reviewable(row):
+            raise HTTPException(404, "没有待核对的报告草稿")
+        try:
+            path = inside(core.folder(row, "deliveries"), key)
+            raw = path.read_bytes()
+            if hashlib.sha256(raw).hexdigest() != key:
+                raise ValueError("草稿摘要不符")
+        except (OSError, ValueError) as exc:
+            raise HTTPException(409, "草稿校验失败") from exc
+        return PlainTextResponse(raw, headers={"Cache-Control": "no-store"})
+
+    @router.post("/runs/{rid}/assignments/{role}/ledger")
+    async def record_ledger(request: Request, rid: str, role: str, body: ProviderLedger):
+        row = await owned(request, rid)
+        if not request.state.principal.admin:
+            raise HTTPException(403, "记录供应商账单需管理员权限")
+        team = row["data"].get("team") or {}
+        step = team.get("steps", {}).get(role, {})
+        if body.operation != step.get("operation") or not step.get("claim"):
+            raise HTTPException(409, "账单必须对应原派工尝试")
+        if (
+            body.cache_input_tokens > body.input_tokens
+            or (not body.model_calls and (body.input_tokens or body.output_tokens))
+            or not body.reference.strip()
+        ):
+            raise HTTPException(422, "请核对账单编号和用量")
+        usage = ChatUsage(
+            **body.model_dump(include={"input_tokens", "output_tokens", "cache_input_tokens"}),
+            time=0,
+        )
+        receipt = {
+            "error": "已按供应商账单结清，未取得可验收成果",
+            "ledger_reference": body.reference,
+            "tokens": core.cost(usage),
+            "usage": body.model_dump(
+                include={"model_calls", "input_tokens", "output_tokens", "cache_input_tokens"}
+            ),
+        }
+        if step["state"] == "unknown":
+            await core.teams.save(rid, step["claim"], receipt)
+        if await core.teams.receipt(step["claim"]) != receipt:
+            raise HTTPException(409, "原操作已有其他回执，或尚未进入待对账状态")
+        return {"operation": body.operation, "reference": body.reference}
+
+    @router.post("/runs/{rid}/assignments/{role}/retry", status_code=202)
+    async def retry_member(request: Request, rid: str, role: str, body: Control):
+        row = await owned(request, rid)
+        key = body_hash(["retry_step", role, body.model_dump()])
+        commands = dict(row["data"].get("commands", {}))
+        if body.request_id in commands:
+            if commands[body.request_id] != key:
+                raise HTTPException(409, "控制请求编号已使用")
+            return public(row)
+        if not row["data"].get("team") or role not in row["data"]["team"]["steps"]:
+            raise HTTPException(404, "成员不存在")
+        if body.version != row["version"] or row["state"] in TERMINAL:
+            raise HTTPException(409, "任务已更新，请刷新状态")
+        commands[body.request_id] = key
+        updated = await core.teams.control(row, "retry_step", commands, role)
+        return public(await core.store.command_result(updated, row, body.request_id, key))
+
     @router.post("/runs/{rid}/{action}", status_code=202)
     async def control(request: Request, rid: str, action: str, body: Control):
         row = await owned(request, rid)
@@ -223,13 +309,17 @@ def run_routes(core):
             original.agent_id = row["agent_id"]
             original.session_id = row["session_id"]
             return public(await core.submit(row["owner"], original, parent=rid))
-        if action not in {"input", "cancel", "extend", "recheck", "resume"}:
+        if action not in {"input", "cancel", "extend", "recheck", "resume"} and not (
+            action == "approve" and d.get("team")
+        ):
             raise HTTPException(404)
         if body.version != row["version"] or row["state"] in TERMINAL:
             raise HTTPException(409, "任务已更新，请刷新状态")
         commands[body.request_id] = key
         if action == "cancel":
             new = await core.store.move(row, "canceling", "正在结清已派发的操作", commands=commands)
+        elif d.get("team") and action != "extend":
+            new = await core.teams.control(row, action, commands)
         elif action == "resume":
             if (
                 row["state"] != "waiting_user"
@@ -261,7 +351,8 @@ def run_routes(core):
                 commands=commands,
                 reason=None,
                 round_limit=d["round"] + core.cfg.run_max_replies,
-                token_limit=d["tokens"] + core.cfg.run_token_budget,
+                token_limit=(d["token_limit"] if d.get("team") else d["tokens"])
+                + core.cfg.run_token_budget,
                 continuations=0,
                 continuation={"reason": "budget", "count": 0, "missing": pending_items(d)},
             )
@@ -329,8 +420,6 @@ def run_routes(core):
             )
         else:
             raise HTTPException(422, "请填写补充要求")
-        if not new:
-            raise HTTPException(409, "任务已更新")
-        return public(new)
+        return public(await core.store.command_result(new, row, body.request_id, key))
 
     return router

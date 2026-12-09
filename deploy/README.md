@@ -20,3 +20,12 @@
 生产环境默认关闭长任务受理（`HARNESS_CORE_RUNS`）。若需要在多个 API 副本上开启，请先为所有副本挂载相同的持久化作业目录，并验证文件锁与故障接管。配置和恢复要求见[通用 Agent 与长任务](../README.md#通用-agent-与长任务)。
 
 Docker 单机试点可使用 `uv sync --frozen --extra docker`，设置 HARNESS_WORKSPACE=docker，并让 Docker 守护进程和 API 看到相同的持久根目录。节点本地目录需要固定调度或配套的存储恢复流程。
+
+
+## 团队委托的部署与对账
+
+先备份 SQL 数据和 `HARNESS_DATA_DIR/core-runs`，执行 `uv run --frozen python -m super_agent.migrate`。迁移新增 `harness_team_receipt` 和 `harness_agent_avatar`。确认所有副本运行兼容版本并访问相同作业目录，再同时启用 `HARNESS_CORE_RUNS` 与 `HARNESS_TEAM_RUNS`。回退时先关闭团队开关；现有团队任务仍由兼容版本处理至结清。生产集群的 PVC 和工作区权限应以目标环境的测试结果为准。
+
+默认每个 API 同时执行最多 4 个成员（`HARNESS_TEAM_CONCURRENCY`）。单次模型调用最长 180 秒（`HARNESS_TEAM_CALL_TIMEOUT`），父委托从受理至批准最多 7 天（`HARNESS_TEAM_TIMEOUT`，单位秒）。父任务用量含两名成员，预算不足可从会话追加。日志与 `GET /runs/{id}` 的成员操作号、状态、尝试和时间用于核查。
+
+失去模型回执时，调用进入 `unknown`，保留预留预算。先在原会话点“重新核对回执”查询迟到回执。如果只有供应商账单，由拥有该任务且具备 `harness.admin` 的操作员向 `POST /runs/{id}/assignments/{role}/ledger` 提交原 `operation`、可复查的账单 `reference`、`model_calls`（0 或 1）、`input_tokens`、`output_tokens` 和 `cache_input_tokens`。再执行 `recheck` 结算。账单只能结清费用；需要成果时由用户重新派发该成员。取消中的委托在结清后终止。

@@ -2,6 +2,7 @@ import type { ToolCallBlock } from '@agentscope-ai/agentscope/message';
 import { Users } from 'lucide-react';
 
 import { ConfirmCard } from './ConfirmCard';
+import { BotAvatar } from '@/components/form/BotAvatar';
 import type { SubagentHitlEntry } from '@/hooks/useMessages';
 import { useTranslation } from '@/i18n/useI18n';
 
@@ -39,7 +40,11 @@ export function SubagentHitlCard({
 	return (
 		<div className="ring ring-border rounded-[12px] w-full p-3 space-y-3 bg-card">
 			<div className="flex items-center gap-2 text-sm font-medium text-secondary-foreground px-2">
-				<Users className="size-4 shrink-0" />
+				<BotAvatar
+					legacyIcon={<Users className="size-4 shrink-0" />}
+					agent={entry.worker_agent_id}
+					name={entry.worker_agent_name}
+				/>
 				<span>{t('chat.subagentConfirmTitle', { name: entry.worker_agent_name })}</span>
 			</div>
 			<div className="space-y-2">

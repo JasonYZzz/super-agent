@@ -79,6 +79,15 @@ class RunStore:
             await self.event(conn, row["id"], seq, state, event_detail or detail, now)
         return dict(row, state=state, data=data, version=seq, updated=now)
 
+    async def command_result(self, updated, row, request_id, key):
+        if updated:
+            return updated
+        # A concurrent replay can win the version check while this caller is awaiting I/O.
+        latest = await self.one(id=row["id"], owner=row["owner"])
+        if latest and latest["data"].get("commands", {}).get(request_id) == key:
+            return latest
+        raise HTTPException(409, "任务已更新，请刷新状态")
+
     async def due(self):
         async with self.engine.connect() as conn:
             rows = await conn.execute(

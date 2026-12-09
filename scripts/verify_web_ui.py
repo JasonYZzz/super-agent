@@ -1,5 +1,6 @@
 """Exercise the copied UI against a fresh local harness. Start scripts/start_web_ui.sh first."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -10,6 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from playwright.sync_api import sync_playwright
 
 from super_agent.demo import provision, server, wait_state
@@ -500,5 +502,144 @@ def main():
     print(directory / "acceptance.json")
 
 
+def verify_team():
+    """Exercise team admission, persisted artwork and mobile publication against the live UI."""
+    sample = Path(__file__).resolve().parents[1] / "examples/ticket-review.csv"
+    with (
+        tempfile.TemporaryDirectory() as temp_dir,
+        server(Path(temp_dir), web_ui=True, local_rag=False, team_runs=True) as api,
+        sync_playwright() as playwright,
+    ):
+        home = api.post("/assistant").raise_for_status().json()
+        credential = (
+            api.post("/credential/", json={"data": {"type": "harness_demo", "name": "Offline"}})
+            .raise_for_status()
+            .json()
+        )
+        api.patch(
+            "/sessions/" + home["session_id"],
+            params={"agent_id": home["agent_id"]},
+            json={
+                "chat_model_config": {
+                    "model": "demo",
+                    "credential_id": credential["credential_id"],
+                    "type": "harness_demo_model",
+                    "parameters": {},
+                }
+            },
+        ).raise_for_status()
+        browser = playwright.chromium.launch(executable_path=os.getenv("CHROME_BIN"))
+        try:
+            page = browser.new_page(locale="zh-CN", viewport={"width": 1440, "height": 900})
+            page.set_default_timeout(12000)
+            page.route("**/*ipaslogo.com/**", lambda route: route.abort())
+            page.goto("http://127.0.0.1:5173")
+            page.locator("form input[type=url]").fill(str(api.base_url).rstrip("/"))
+            page.locator("form input[type=text]").fill("operator")
+            page.get_by_role("button", name="开始使用").click()
+            page.wait_for_url("**/" + home["session_id"])
+            page.locator("#tour-create-agent").click()
+            dialog = page.get_by_role("dialog")
+            assert dialog.get_by_role("radio").count() == 20
+            dialog.locator("input[type=text]").first.fill("头像验收")
+            radio = dialog.get_by_role("radio", name="柴犬", exact=True)
+            radio.focus()
+            page.keyboard.press("ArrowRight")
+            assert dialog.get_by_role("radio", name="猫头鹰", exact=True).is_checked()
+            with page.expect_response(
+                lambda r: r.request.method == "POST" and "/bot-avatars/" in r.url
+            ) as saved:
+                dialog.get_by_role("button", name="创建", exact=True).click()
+            agent_id = urlsplit(saved.value.url).path.split("/")[-1]
+            assert saved.value.ok
+            page.goto(f"http://127.0.0.1:5173/chat/{agent_id}")
+            page.get_by_role("button", name="头像验收", exact=True).locator(
+                "img[src$='owl-4.webp']"
+            ).wait_for()
+            page.get_by_role("button", name="头像验收", exact=True).locator("..").get_by_role(
+                "button"
+            ).last.click()
+            page.get_by_role("menuitem", name="设置", exact=True).click()
+            assert dialog.get_by_role("radio", name="猫头鹰", exact=True).is_checked()
+            owl = dialog.get_by_role("radio", name="猫头鹰", exact=True)
+            owl.focus()
+            page.keyboard.press("ArrowRight")
+            assert dialog.get_by_role("radio", name="松鼠", exact=True).is_checked()
+            dialog.get_by_role("button", name="保存", exact=True).click()
+            dialog.wait_for(state="hidden")
+            page.reload()
+            page.get_by_role("button", name="头像验收", exact=True).locator(
+                "img[src$='squirrel.webp']"
+            ).wait_for()
+            page.goto(f"http://127.0.0.1:5173/chat/{home['agent_id']}/{home['session_id']}")
+            advanced = page.get_by_role("button", name="显示高级设置")
+            if advanced.is_visible():
+                advanced.click()
+            page.get_by_role("button", name="聊天面板").click()
+            page.get_by_role("menuitemcheckbox", name="工单核查团队（CSV）").click()
+            page.keyboard.press("Escape")
+            page.locator('input[type="file"][multiple]').first.set_input_files(sample)
+            page.get_by_text(sample.name, exact=True).first.wait_for()
+            field = page.get_by_placeholder("输入消息...")
+            field.fill("逐条核查工单")
+            field.press("Enter")
+            page.get_by_role("button", name="查看报告草稿").wait_for()
+            page.get_by_role("button", name="聊天面板").click()
+            panel_toggle = page.get_by_role("menuitemcheckbox", name="团队", exact=True)
+            if panel_toggle.get_attribute("aria-checked") != "true":
+                panel_toggle.click()
+            page.keyboard.press("Escape")
+            for role, avatar in [("证据助理", "owl-4"), ("核算助理", "squirrel")]:
+                page.get_by_role("button", name=re.compile(role)).locator(
+                    f"img[src$='{avatar}.webp']"
+                ).wait_for()
+            page.get_by_role("button", name="查看报告草稿").click()
+            page.get_by_text("工单核查报告", exact=True).first.wait_for()
+            page.reload()
+            page.get_by_role("button", name="批准发布").wait_for()
+            mobile = browser.new_context(
+                storage_state=page.context.storage_state(),
+                locale="zh-CN",
+                viewport={"width": 390, "height": 844},
+                is_mobile=True,
+                has_touch=True,
+            )
+            page = mobile.new_page()
+            page.goto(f"http://127.0.0.1:5173/chat/{home['agent_id']}/{home['session_id']}")
+            # Resuming a desktop layout on a phone can open the dock and sidebar sheets.
+            # Wait for the approval to be actionable and dismiss each visible sheet in turn.
+            page.locator("[data-assistant-turn]").first.wait_for()
+            approve = page.get_by_role("button", name="批准发布")
+            for _ in range(5):
+                try:
+                    approve.click(trial=True, timeout=1500)
+                    break
+                except PlaywrightTimeout:
+                    page.keyboard.press("Escape")
+            with page.expect_response(
+                lambda r: r.url.endswith("/approve") and r.request.method == "POST"
+            ) as published:
+                approve.click(timeout=5000)
+            assert published.value.ok
+            row = published.value.json()
+            assert row["usage"]["model_calls"] == 2
+            report = (
+                api.get("/runs/" + row["id"] + "/files", params={"path": "ticket-review.md"})
+                .raise_for_status()
+                .text
+            )
+            assert "基础检查发现 3 条异常" in report
+            print(
+                "Browser passed: 20 bundled avatars, keyboard selection, persisted edit form, team CSV, draft, mobile approval, report"
+            )
+        finally:
+            browser.close()
+
+
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--team", action="store_true")
+    if parser.parse_args().team:
+        verify_team()
+    else:
+        main()

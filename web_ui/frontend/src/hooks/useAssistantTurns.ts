@@ -39,6 +39,7 @@ export function useAssistantTurns(agent: string | null, session: string | null, 
 		blocks: ContentBlock[],
 		draftFiles: WeakMap<ContentBlock, File>,
 		modelTypes: string[],
+		teamReview = false,
 	) {
 		if (!session || !agent) throw new Error('缺少会话');
 		if (
@@ -76,7 +77,10 @@ export function useAssistantTurns(agent: string | null, session: string | null, 
 		const text = textParts.join('\n');
 		const key = JSON.stringify(['assistant-pending', ...assistantScope(), session]);
 		const tools = assistantClientTools(agent, session);
-		const serialized = JSON.stringify([text, attachments, tools]);
+		const profile = teamReview && !active ? 'ticket-review-v1' : undefined;
+		const serialized = JSON.stringify(
+			profile ? [text, attachments, tools, profile] : [text, attachments, tools],
+		);
 		const previous = JSON.parse(sessionStorage.getItem(key) ?? 'null') as {
 			serialized: string;
 			request_id: string;
@@ -90,6 +94,7 @@ export function useAssistantTurns(agent: string | null, session: string | null, 
 		try {
 			const row = await runApi.message({
 				...tools,
+				team_profile: profile,
 				session_id: session,
 				text,
 				attachments,

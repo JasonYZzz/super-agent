@@ -210,6 +210,7 @@ export function ChatViewport({
 }: ChatViewportProps) {
 	const { t } = useTranslation();
 	const capabilities = useHarnessCapabilities();
+	const [teamSession, setTeamSession] = useState<string | null>(null);
 	const conversation = useAssistantTurns(agentId, sessionId, !!capabilities.data?.assistant_chat);
 	const modeKey = JSON.stringify(['assistant-standard', ...assistantScope(), agentId, sessionId]);
 	const [standardChat, setStandardChat] = useState(
@@ -227,6 +228,9 @@ export function ChatViewport({
 	const durableChat =
 		assistant &&
 		(!!conversation.active || (!standardChat && capabilities.data?.core_runs !== false));
+	const teamSelected =
+		!!sessionId && sessionId === teamSession && !!capabilities.data?.team_runs && durableChat;
+	const review = (conversation.active ?? conversation.turns[0])?.team;
 	const knowledgeDisabled = capabilities.data?.knowledge_base_enabled === false;
 	const { sessions, refetch: refetchSessions } = useSessions(agentId);
 	const { groups } = useAvailableModels();
@@ -644,13 +648,22 @@ export function ChatViewport({
 				title: (
 					<span className="flex items-center gap-x-2">
 						{t('common.team')}
-						{view?.team ? (
-							<Badge variant="outline">{view.team.members.length}</Badge>
+						{view?.team || review ? (
+							<Badge variant="outline">
+								{view?.team?.members.length ?? review?.members.length}
+							</Badge>
 						) : null}
 					</span>
 				),
 				icon: <UsersRound className="size-4" />,
-				content: <TeamPanel team={view?.team ?? null} currentSessionId={sessionId} />,
+				content: (
+					<TeamPanel
+						team={view?.team ?? null}
+						review={review}
+						leader={agentId}
+						currentSessionId={sessionId}
+					/>
+				),
 			},
 		}),
 		[
@@ -684,6 +697,7 @@ export function ChatViewport({
 			handleKnowledgeConfigChange,
 			sessionId,
 			view,
+			review,
 		],
 	);
 
@@ -1113,6 +1127,25 @@ export function ChatViewport({
 															{t('memory.durableChat')}
 														</DropdownMenuCheckboxItem>
 													)}
+												{assistant &&
+													durableChat &&
+													capabilities.data?.team_runs && (
+														<DropdownMenuCheckboxItem
+															checked={
+																conversation.active
+																	? !!conversation.active.team
+																	: teamSession === sessionId
+															}
+															disabled={!!conversation.active}
+															onCheckedChange={(checked) =>
+																setTeamSession(
+																	checked ? sessionId : null,
+																)
+															}
+														>
+															{t('teamReview.mode')}
+														</DropdownMenuCheckboxItem>
+													)}
 												{(
 													[
 														['background', t('panel.background.title')],
@@ -1263,6 +1296,9 @@ export function ChatViewport({
 														blocks,
 														draftFiles.current,
 														modelInputTypes,
+														!!sessionId &&
+															sessionId === teamSession &&
+															!!capabilities.data?.team_runs,
 													)
 											: conversation.active
 												? async (blocks) => {
@@ -1358,22 +1394,28 @@ export function ChatViewport({
 													)
 												}
 											/>
+										) : teamSelected && !conversation.active ? (
+											<p className="text-sm text-muted-foreground">
+												{t('teamReview.attachHint')}
+											</p>
 										) : null
 									}
 									allowedInputTypes={
-										durableChat
-											? [
-													...new Set([
-														...modelInputTypes,
-														'.txt',
-														'.md',
-														'.csv',
-														'.tsv',
-														'.xlsx',
-														'.json',
-													]),
-												]
-											: modelInputTypes
+										teamSelected || conversation.active?.team
+											? ['.csv', 'text/csv']
+											: durableChat
+												? [
+														...new Set([
+															...modelInputTypes,
+															'.txt',
+															'.md',
+															'.csv',
+															'.tsv',
+															'.xlsx',
+															'.json',
+														]),
+													]
+												: modelInputTypes
 									}
 									fileProcessor={async (file) => {
 										const block = await prepareChatFile(file);

@@ -44,6 +44,26 @@ export interface Run {
 	reason?: string;
 	credential_input?: { name: string; label: string } | null;
 	presentation_available?: boolean;
+	draft_available?: boolean;
+	team?: {
+		profile: string;
+		filename: string;
+		revision: number;
+		source: string;
+		count: number;
+		members: {
+			role: string;
+			name: string;
+			avatar_id: string;
+			agent_id: string;
+			session_id: string;
+			state: string;
+			detail?: string;
+			attempt: number;
+			tokens?: number;
+			reservation?: number;
+		}[];
+	};
 	plan?: { source: string; quote: string }[];
 	skill_versions?: Record<string, string>;
 	round: number;
@@ -107,6 +127,7 @@ export const runApi = {
 			request_id: string;
 			text: string;
 			reply_to?: string;
+			team_profile?: 'ticket-review-v1';
 			attachments: { asset: string; filename: string; model_media_type?: string }[];
 		},
 	) => client.post<Run>('/assistant/messages', body),
@@ -129,6 +150,8 @@ export const runApi = {
 			text,
 			remote_consent: consent,
 		}),
+	draft: (id: string, signal: AbortSignal) =>
+		client.stream('/runs/' + id + '/draft', { silent: true, signal }),
 	file: (id: string, path: string, signal: AbortSignal) =>
 		client.stream('/runs/' + id + '/files', { params: { path }, silent: true, signal }),
 	skillDocument: (id: string, name: string, signal: AbortSignal) =>
@@ -136,8 +159,12 @@ export const runApi = {
 			silent: true,
 			signal,
 		}),
-	attachment: (id: string, index: number, signal: AbortSignal) =>
-		client.stream('/runs/' + id + '/attachments/' + index, { silent: true, signal }),
+	attachment: (id: string, index: number, signal: AbortSignal, revision?: number) =>
+		client.stream('/runs/' + id + '/attachments/' + index, {
+			silent: true,
+			signal,
+			params: revision ? { revision: String(revision) } : undefined,
+		}),
 	async download(id: string, path?: string) {
 		const response = await client.stream('/runs/' + id + (path ? '/files' : '/archive'), {
 			params: path ? { path } : undefined,

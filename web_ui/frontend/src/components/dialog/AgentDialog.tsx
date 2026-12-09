@@ -9,6 +9,7 @@ import {
 	type AgentFormValues,
 	type AgentSection,
 } from '@/components/form/AgentFormFields';
+import { AvatarPicker } from '@/components/form/BotAvatar';
 import type { SchemaFormValue } from '@/components/form/SchemaForm';
 import { Alert, AlertDescription } from '@/components/ui/alert.tsx';
 import { Button } from '@/components/ui/button';
@@ -23,6 +24,7 @@ import {
 } from '@/components/ui/dialog';
 import { useAgents } from '@/hooks/useAgents';
 import { useAgentSchema } from '@/hooks/useAgentSchema';
+import { defaultAvatar, useBotAvatars } from '@/hooks/useBotAvatars';
 import { formatApiErrorForAlert } from '@/lib/api-error';
 
 interface Props {
@@ -37,6 +39,9 @@ export function AgentDialog({ onCreated, children }: Props) {
 	const [open, setOpen] = useState(false);
 	const [submitting, setSubmitting] = useState(false);
 	const [values, setValues] = useState<AgentFormValues | null>(null);
+	const avatars = useBotAvatars();
+	const [choice, setChoice] = useState<string | null>(null);
+	const [created, setCreated] = useState<string | null>(null);
 	const [errorMsg, setErrorMsg] = useState('');
 
 	useEffect(() => {
@@ -45,6 +50,8 @@ export function AgentDialog({ onCreated, children }: Props) {
 		}
 		if (!open) {
 			setValues(null);
+			setChoice(null);
+			setCreated(null);
 			setErrorMsg('');
 		}
 	}, [open, schema, values]);
@@ -63,18 +70,24 @@ export function AgentDialog({ onCreated, children }: Props) {
 		setErrorMsg('');
 		setSubmitting(true);
 		try {
-			await create(
-				{
-					name,
-					system_prompt: values.identity.system_prompt as string | undefined,
-					chat_config: {
-						context_config: values.context_config as unknown as ContextConfig,
-						react_config: values.react_config as unknown as ReActConfig,
-						invite_config: values.invite_config as unknown as InviteConfig,
-					},
-				},
-				{ silent: true },
-			);
+			const id =
+				created ??
+				(
+					await create(
+						{
+							name,
+							system_prompt: values.identity.system_prompt as string | undefined,
+							chat_config: {
+								context_config: values.context_config as unknown as ContextConfig,
+								react_config: values.react_config as unknown as ReActConfig,
+								invite_config: values.invite_config as unknown as InviteConfig,
+							},
+						},
+						{ silent: true },
+					)
+				).agent_id;
+			setCreated(id);
+			if (choice) await avatars.save(id, choice);
 			setOpen(false);
 			onCreated?.();
 		} catch (e) {
@@ -97,8 +110,15 @@ export function AgentDialog({ onCreated, children }: Props) {
 					</DialogDescription>
 				</DialogHeader>
 				<div className="-mx-2 min-h-0 overflow-y-auto overscroll-contain px-2">
+					<AvatarPicker value={choice ?? defaultAvatar} onChange={setChoice} />
 					{schema && values ? (
-						<AgentFormFields schema={schema} values={values} onChange={handleChange} />
+						<fieldset disabled={!!created}>
+							<AgentFormFields
+								schema={schema}
+								values={values}
+								onChange={handleChange}
+							/>
+						</fieldset>
 					) : (
 						<p className="text-muted-foreground text-sm">{t('common.loading')}</p>
 					)}

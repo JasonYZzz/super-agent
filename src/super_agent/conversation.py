@@ -46,6 +46,8 @@ async def send_turn(core, owner, turn):
         if not (core.files / "inputs" / owner / attachment.asset).is_file():
             raise HTTPException(404, "附件不存在")
     payload = turn.model_dump()
+    if turn.team_profile is None:
+        payload.pop("team_profile", None)
     for attachment in payload["attachments"]:
         if attachment.get("model_media_type") is None:
             attachment.pop("model_media_type", None)
@@ -61,6 +63,8 @@ async def send_turn(core, owner, turn):
             return row
         if row["state"] in TERMINAL:
             raise HTTPException(409, "上一轮已结束，请重新发送")
+        if row["data"].get("team"):
+            return await core.teams.revise(row, turn, key)
         return await supplement(core, row, turn, key)
     refs = []
     for line in text.splitlines():
@@ -86,6 +90,7 @@ async def send_turn(core, owner, turn):
         raise HTTPException(422, "此技能每次接收一个源文件")
     body = NewRun(
         conversation=True,
+        team_profile=turn.team_profile,
         client_builtin_tools=turn.client_builtin_tools,
         client_external_tools=turn.client_external_tools,
         goal=text or "请查看附件",

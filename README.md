@@ -52,6 +52,14 @@ uv run --frozen uvicorn super_agent.app:build_app --factory --host 127.0.0.1 --p
 
 确定性模型专用于核对示例工单。实际模型可以通过原生 `/credential/` 创建提供方凭据，并在 Session 的 `chat_model_config` 中选择对应模型。生产进程仅注册实际模型提供方。
 
+## 工单核查团队
+
+在启动服务的环境中设置 `HARNESS_TEAM_RUNS=true` 和 `HARNESS_CORE_RUNS=true`。打开通用助手并选择聊天模型，在“显示高级设置 → 聊天面板”中开启“持续执行与交付验收”和“工单核查团队（CSV）”。上传[示例工单](examples/ticket-review.csv)，输入“核对本批工单并列出异常”。
+
+CSV 使用 UTF-8，可带 BOM，表头为 `ticket_id,expected,actual,evidence`，也可使用“工单号、应付金额、实付金额、凭据”。每批 1–100 条、最大 64 KiB，金额最多两位小数。证据助理核对原文，核算助理复算实付减应付。任务卡显示成员状态和用量，关闭页面后仍会执行。重新打开原会话即可查看草稿、批准发布并下载 Markdown 报告。发送替换 CSV 可修订当前委托，单独重试按钮只重新运行失败成员。
+
+在智能体的创建或编辑窗口可选 20 款本地头像。主助理、证据助理和核算助理的默认头像依次为柴犬、猫头鹰、松鼠。实现选型、恢复测试与离线对照数据见[团队实施记录](docs/multi-agent-implementation-plan.md#实施记录)。
+
 ## 通用助手 API
 
 网页启用「持续执行与交付验收」时，通过 `POST /assistant/messages` 发送消息。先用 `POST /assistant` 获取 `session_id`（无需请求体），或使用现有的通用助手会话。选用已装配的 Skill 时，将 `Skill to use: "技能名称"` 独占一行写入 `text`，其余行是材料和要求。下面使用仓库自带的 `evidence-analysis`。
@@ -161,7 +169,7 @@ uv build --wheel
 
 本地基线覆盖跨副本审批、拒绝与中断、租户同名主体的归属、权限撤回、预算收尾、真实 stdio MCP 调用、Skill 播种、会话卸载、缺卷恢复、工单并发更新和半写入失败。双副本用两个应用实例、独立 Redis 连接池和同一个内存 Redis 仿真实例；进程重启测试另用真实回环 HTTP。工作区测量脚本对 20 个工作区按并发 2 采样，以 4096 字节报告测冷开、关闭、重开与文件逻辑字节数。
 
-[本地验收记录](docs/acceptance.md) · [部署与恢复](deploy/README.md) · [架构与实施计划](enterprise-harness-plan.md) · [通用助手执行设计](docs/core-agent-implementation-plan.md) · [产品定位](PRODUCT.md) · [界面设计](DESIGN.md)
+[本地验收记录](docs/acceptance.md) · [部署与恢复](deploy/README.md) · [架构与实施计划](enterprise-harness-plan.md) · [通用助手执行设计](docs/core-agent-implementation-plan.md) · [多助理协作与长任务实施计划](docs/multi-agent-implementation-plan.md) · [产品定位](PRODUCT.md) · [界面设计](DESIGN.md)
 
 [高可用交互式技术方案](SuperAgent_Python_高可用与零停机滚动发布_交互式技术方案.html) · [高可用技术博客](SuperAgent_Python_高可用与零停机滚动发布_技术博客.html)
 

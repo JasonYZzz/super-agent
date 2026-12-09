@@ -22,6 +22,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
+from .avatars import avatar_routes
 from .boundary import ServiceBoundary
 from .composer import composer_routes
 from .demo_model import DemoCredential
@@ -222,6 +223,7 @@ def build_app(
             )
         return CatalogResponse(models=models, total=len(models))
 
+    app.include_router(avatar_routes(storage, engine))
     app.include_router(run_routes(core))
     app.include_router(composer_routes(storage, manager, engine))
     app.include_router(export_routes(storage, manager, engine, secret))
@@ -269,6 +271,8 @@ def build_app(
                 "composer_references": True,
                 "assistant_chat": True,
                 "core_runs": cfg.core_runs,
+                "team_runs": cfg.core_runs and cfg.team_runs,
+                "bot_avatars": True,
                 "managed_report": bool(
                     cfg.report_skill_dir and cfg.report_python and cfg.workspace == "local"
                 ),

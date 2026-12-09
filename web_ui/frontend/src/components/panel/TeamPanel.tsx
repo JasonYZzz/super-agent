@@ -2,6 +2,8 @@ import { Bot, Crown, UsersRound } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 import type { AgentView, TeamDetailResponse, TeamMemberInfo } from '@/api';
+import type { Run } from '@/api/runs';
+import { BotAvatar } from '@/components/form/BotAvatar';
 import { PanelEmpty } from '@/components/panel/PanelEmpty';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n/useI18n';
@@ -13,6 +15,8 @@ interface TeamPanelProps {
 	 * session is not part of a team.
 	 */
 	team: TeamDetailResponse | null;
+	review?: Run['team'];
+	leader?: string | null;
 	/**
 	 * The session currently shown in the chat area — drives which row is
 	 * highlighted as active.
@@ -40,9 +44,44 @@ interface TeamPanelProps {
  * @param currentSessionId - Session shown in the chat area.
  * @returns The panel body.
  */
-export function TeamPanel({ team, currentSessionId }: TeamPanelProps) {
+export function TeamPanel({ team, currentSessionId, review, leader }: TeamPanelProps) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+
+	if (!team && review) {
+		return (
+			<section className="grid gap-3 px-2 text-sm">
+				<h3 className="flex items-center gap-2 font-semibold">
+					{leader && <BotAvatar agent={leader} name={t('teamReview.mode')} />}
+					{t('teamReview.heading', { revision: review.revision, count: review.count })}
+				</h3>
+				<ul>
+					{review.members.map((member) => (
+						<li key={member.role}>
+							<Button
+								variant="ghost"
+								className="w-full justify-start gap-2"
+								disabled={['queued', 'preparing'].includes(member.state)}
+								onClick={() =>
+									navigate('/chat/' + member.agent_id + '/' + member.session_id)
+								}
+							>
+								<BotAvatar
+									agent={member.agent_id}
+									name={member.name}
+									fallback={member.avatar_id}
+								/>
+								{t('teamReview.' + member.role, { defaultValue: member.name })}
+								<span className="text-xs text-muted-foreground">
+									{t('teamReview.states.' + member.state)}
+								</span>
+							</Button>
+						</li>
+					))}
+				</ul>
+			</section>
+		);
+	}
 
 	if (!team) {
 		return (
@@ -95,7 +134,11 @@ export function TeamPanel({ team, currentSessionId }: TeamPanelProps) {
 	const renderLeader = (leader: AgentView) =>
 		renderRow(
 			leader.id,
-			<Crown className="size-3.5 shrink-0" />,
+			<BotAvatar
+				legacyIcon={<Crown className="size-3.5 shrink-0" />}
+				agent={leader.id}
+				name={leader.data.name}
+			/>,
 			leader.data.name,
 			currentSessionId === leaderSessionId,
 			false,
@@ -105,7 +148,11 @@ export function TeamPanel({ team, currentSessionId }: TeamPanelProps) {
 	const renderMember = (member: TeamMemberInfo) =>
 		renderRow(
 			member.agent.id,
-			<Bot className="size-3.5 shrink-0" />,
+			<BotAvatar
+				legacyIcon={<Bot className="size-3.5 shrink-0" />}
+				agent={member.agent.id}
+				name={member.agent.data.name}
+			/>,
 			member.agent.data.name,
 			member.session_id === currentSessionId,
 			member.session_id === null,

@@ -8,6 +8,7 @@ import { ASBlock } from '@/components/chat/ASMessageBubble';
 import { RunActivity } from '@/components/chat/RunActivity';
 import { RunDelivery } from '@/components/chat/RunDelivery';
 import { DocumentPreview } from '@/components/dialog/DocumentPreview';
+import { BotAvatar } from '@/components/form/BotAvatar';
 import { Markdown } from '@/components/markdown';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Button } from '@/components/ui/button';
@@ -317,6 +318,94 @@ export function AssistantTurn({
 				</BubbleContent>
 			</Bubble>
 			{dialogue}
+			{run.team && (
+				<section
+					className="grid gap-3 rounded-xl border p-4"
+					aria-label={t('teamReview.mode')}
+				>
+					<h3 className="flex items-center gap-2 text-sm font-semibold">
+						<BotAvatar agent={run.agent_id} name={t('teamReview.mode')} />
+						{t('teamReview.heading', {
+							revision: run.team.revision,
+							count: run.team.count,
+						})}
+					</h3>
+					<DocumentPreview
+						key={run.team.source}
+						name={run.team.filename}
+						load={(signal) => runApi.attachment(run.id, 0, signal, run.team!.revision)}
+					>
+						<button className="justify-self-start text-sm underline">
+							{t('teamReview.input', { filename: run.team.filename })}
+						</button>
+					</DocumentPreview>
+					<ul className="grid gap-2">
+						{run.team.members.map((member) => (
+							<li
+								key={member.role}
+								className="flex flex-wrap items-center gap-2 text-sm"
+							>
+								<BotAvatar
+									agent={member.agent_id}
+									name={member.name}
+									fallback={member.avatar_id}
+								/>
+								<span>
+									{t('teamReview.' + member.role, { defaultValue: member.name })}
+								</span>
+								<span className="text-muted-foreground">
+									{t('teamReview.states.' + member.state, {
+										defaultValue: member.state,
+									})}{' '}
+									· {t('teamReview.attempt', { count: member.attempt })}
+								</span>
+								{member.tokens !== undefined && (
+									<span className="text-xs text-muted-foreground">
+										{t('teamReview.tokens', { count: member.tokens })}
+									</span>
+								)}
+								{member.state === 'unknown' && (
+									<span className="text-xs">
+										{t('teamReview.held', { count: member.reservation ?? 0 })}
+									</span>
+								)}
+								{member.state === 'failed' && (
+									<>
+										<span>{member.detail}</span>
+										{!terminal(state) && (
+											<Button
+												size="sm"
+												variant="outline"
+												disabled={busy}
+												onClick={() =>
+													void act(
+														'assignments/' + member.role + '/retry',
+													)
+												}
+											>
+												{t('teamReview.retry')}
+											</Button>
+										)}
+									</>
+								)}
+							</li>
+						))}
+					</ul>
+					{run.draft_available && reason === 'team_approval' && (
+						<div className="flex flex-wrap gap-2">
+							<DocumentPreview
+								name="ticket-review.md"
+								load={(signal) => runApi.draft(run.id, signal)}
+							>
+								<Button variant="outline">{t('teamReview.preview')}</Button>
+							</DocumentPreview>
+							<Button disabled={busy} onClick={() => void act('approve')}>
+								{t('teamReview.approve')}
+							</Button>
+						</div>
+					)}
+				</section>
+			)}
 			<RunActivity
 				run={run}
 				actions={actions}

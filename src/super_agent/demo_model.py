@@ -100,6 +100,16 @@ class DemoModel(ChatModelBase):
             if not only or tool.get("function", {}).get("name") in only
         ]
         if any(
+            b.text.startswith("ticket-review-v1/")
+            for m in messages
+            if m.role == "system"
+            for b in m.get_content_blocks("text")
+        ):
+            from .ticket_review import demo_answer
+
+            payload = json.loads(messages[-1].get_content_blocks("text")[0].text)
+            item = TextBlock(text=demo_answer(payload))
+        elif any(
             fn.get("name") == "generate_structured_output"
             and set(fn.get("parameters", {}).get("properties", {})) == {"title"}
             for fn in functions

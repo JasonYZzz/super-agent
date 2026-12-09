@@ -28,6 +28,10 @@ class Settings(BaseSettings):
         Literal["default", "explore", "accept_edits", "dont_ask", "bypass"], ...
     ] = ("default", "accept_edits", "explore", "bypass", "dont_ask")
     token_budget: int = Field(default=1_000_000, gt=0)
+    team_runs: bool = False
+    team_timeout: int = Field(default=7 * 86400, gt=0)
+    team_call_timeout: int = Field(default=180, gt=0)
+    team_concurrency: int = Field(default=4, ge=2, le=64)
     core_runs: bool = True
     run_max_replies: int = Field(default=16, gt=0)
     run_token_budget: int = Field(default=600_000, gt=0)

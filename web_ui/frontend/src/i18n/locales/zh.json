@@ -1,4 +1,28 @@
 {
+	"teamReview": {
+		"attachHint": "工单核查团队已开启。请附上一份含工单号、应付金额、实付金额和凭据的 CSV。",
+		"input": "本次核查文件 · {{filename}}",
+		"tokens": "已用 {{count}} token",
+		"held": "待对账，预留 {{count}} token",
+		"mode": "工单核查团队（CSV）",
+		"avatar": "动物头像",
+		"heading": "工单核查 · 修订 {{revision}} · {{count}} 条记录",
+		"evidence": "证据助理",
+		"accounting": "核算助理",
+		"attempt": "第 {{count}} 次尝试",
+		"retry": "重试此成员",
+		"preview": "查看报告草稿",
+		"approve": "批准发布",
+		"states": {
+			"queued": "排队中",
+			"preparing": "准备中",
+			"calling": "核查中",
+			"passed": "已验收",
+			"failed": "核查失败",
+			"unknown": "待对账",
+			"canceled": "已取消"
+		}
+	},
 	"composer": {
 		"moreActions": "添加文件与工具",
 		"sessionTools": "会话工具",

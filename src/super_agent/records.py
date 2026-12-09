@@ -123,6 +123,20 @@ runs = Table(
     Column("data", JSON, nullable=False),
     UniqueConstraint("owner", "request_id"),
 )
+team_receipts = Table(
+    "harness_team_receipt",
+    metadata,
+    Column("operation", String(32), primary_key=True),
+    Column("run_id", String(32), ForeignKey(runs.c.id), nullable=False, index=True),
+    Column("payload", JSON, nullable=False),
+)
+agent_avatars = Table(
+    "harness_agent_avatar",
+    metadata,
+    Column("agent_id", String(255), ForeignKey(AgentRow.id, ondelete="CASCADE"), primary_key=True),
+    Column("owner", String(160), nullable=False, index=True),
+    Column("avatar_id", String(64), nullable=False),
+)
 run_events = Table(
     "harness_run_event",
     metadata,

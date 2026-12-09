@@ -242,6 +242,8 @@ async def test_local_api_contract(tmp_path):
             "composer_references": True,
             "assistant_chat": True,
             "core_runs": True,
+            "team_runs": False,
+            "bot_avatars": True,
             "managed_report": False,
             "scheduler_running_on_instance": False,
             "knowledge_base_enabled": False,
@@ -467,6 +469,52 @@ async def test_oidc_tenants_same_subject_and_spoofed_header(tmp_path, local_jwks
         ).status_code == 401
         assert agent in (await client.get("/agent/", headers=headers("A"))).text
         assert agent not in (await client.get("/agent/", headers=headers("B"))).text
+        choice = {"avatar_id": "fox"}
+        (
+            await client.post(f"/bot-avatars/{agent}", json=choice, headers=headers("A"))
+        ).raise_for_status()
+        assert (
+            await client.post(f"/bot-avatars/{agent}", json=choice, headers=headers("B"))
+        ).status_code == 404
+        assert (
+            agent not in (await client.get("/bot-avatars", headers=headers("B"))).json()["choices"]
+        )
+        home = (await client.post("/assistant", headers=headers("A"))).raise_for_status().json()
+        source = (
+            (
+                await client.post(
+                    "/run-inputs",
+                    files={"file": ("a.csv", b"ticket_id,expected,actual,evidence\nX,1,1,E")},
+                    headers=headers("A"),
+                )
+            )
+            .raise_for_status()
+            .json()
+        )
+        app.state.core_runs.cfg.team_runs = True
+        req = {
+            "session_id": home["session_id"],
+            "request_id": "private-team",
+            "text": "review",
+            "team_profile": "ticket-review-v1",
+            "attachments": [source],
+        }
+        rid = (
+            (await client.post("/assistant/messages", json=req, headers=headers("A")))
+            .raise_for_status()
+            .json()["id"]
+        )
+        for suffix in ["", "/events", "/draft"]:
+            assert (
+                await client.get("/runs/" + rid + suffix, headers=headers("B"))
+            ).status_code == 404
+        assert (
+            await client.post(
+                "/runs/" + rid + "/approve",
+                json={"version": 1, "request_id": "foreign"},
+                headers=headers("B"),
+            )
+        ).status_code == 404
         memory = f"/agents/{agent}/memory"
         note = {"kind": "user", "description": "format", "body": "Private to A."}
         (await client.put(memory + "/style", json=note, headers=headers("A"))).raise_for_status()

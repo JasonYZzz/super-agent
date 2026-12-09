@@ -1,6 +1,7 @@
 import { Check, ChevronDown } from 'lucide-react';
 
 import type { AgentView } from '@/api';
+import { BotAvatar } from '@/components/form/BotAvatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -54,6 +55,7 @@ export function AgentSelect({ agents, value, onChange, placeholder, className, .
 				<Check
 					className={`size-3.5 shrink-0 ${isSelected ? 'opacity-100' : 'opacity-0'}`}
 				/>
+				<BotAvatar agent={agent.id} name={agent.data.name} />
 				<span className="min-w-0 flex-1 truncate">{agent.data.name}</span>
 				{!agent.editable && (
 					<Badge
@@ -77,6 +79,7 @@ export function AgentSelect({ agents, value, onChange, placeholder, className, .
 					className={cn('justify-between gap-1 font-normal', className)}
 					{...props}
 				>
+					{selected && <BotAvatar agent={selected.id} name={displayLabel} />}
 					<span className="truncate">{displayLabel}</span>
 					<ChevronDown className="size-3.5 text-muted-foreground" />
 				</Button>

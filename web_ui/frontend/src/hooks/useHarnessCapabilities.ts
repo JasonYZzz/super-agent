@@ -5,6 +5,8 @@ import type { PermissionMode } from '@/api/types';
 
 interface HarnessCapabilities {
 	assistant_chat?: boolean;
+	team_runs?: boolean;
+	bot_avatars?: boolean;
 	core_runs?: boolean;
 	managed_report?: boolean;
 	session_permission_modes: PermissionMode[];

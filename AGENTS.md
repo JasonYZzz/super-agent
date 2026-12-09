@@ -2,7 +2,7 @@
 
 ## Project Structure
 
-- `src/super_agent/` contains the Python AgentScope harness. Start at `app.py` for service wiring and `run_api.py` for run endpoints. Bundled agent definitions live in `templates/` and skills in `skills/` within the package.
+- `src/super_agent/` contains the Python AgentScope harness. Start at `app.py` for service wiring and `run_api.py` for run endpoints. For the two-member ticket workflow, see `team_runs.py` and `ticket_review.py`. Bundled agent definitions live in `templates/` and skills in `skills/` within the package.
 - `web_ui/` is a pnpm workspace. The React frontend in `frontend/` sends chat requests directly to the Python service. The example Express server lives in `backend/`. Place imported images in `frontend/src/assets/` and static files in `frontend/public/`.
 - `tests/` holds Python tests. `scripts/` contains the UI launcher and verification tools. See `docs/acceptance.md` for historical acceptance results and `deploy/` for container and Kubernetes configuration.
 
@@ -22,7 +22,7 @@ Use four-space indentation and snake_case for Python functions and modules. Ruff
 
 ## Testing
 
-Name pytest files `test_*.py` and functions `test_*`. Pytest-asyncio runs async tests automatically. Run `uv run --frozen pytest -q` for the suite or append `tests/test_core_runs.py` to focus on run behavior. The project sets no minimum coverage percentage. For changes affecting approvals, restart recovery, or report delivery, exercise the offline acceptance flow with `uv run --frozen python -m super_agent.demo`.
+Name pytest files `test_*.py` and functions `test_*`. Pytest-asyncio runs async tests automatically. Run `uv run --frozen pytest -q` for the suite or append `tests/test_core_runs.py` to focus on run behavior. Team regression tests use `tests/test_team_runs.py` and the browser fixture `examples/ticket-review.csv`. The project sets no minimum coverage percentage. For changes affecting approvals, restart recovery, or report delivery, exercise the offline acceptance flow with `uv run --frozen python -m super_agent.demo`.
 
 ## Commits and Pull Requests
 
