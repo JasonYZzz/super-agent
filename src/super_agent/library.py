@@ -8,7 +8,7 @@ class AddMCPsRequest(BaseModel):
     mcp_ids: list[str]
 
 
-def library_routes(storage, workspaces):
+def library_routes(storage, workspaces, allowed_stdio_commands):
     routes = APIRouter(prefix="/workspace")
     workspace_service = WorkspaceService(storage, workspaces, "")
 
@@ -39,6 +39,17 @@ def library_routes(storage, workspaces):
                 failed[record.client.name] = "Enable it in your MCP library first."
                 continue
             if record.client.name in present:
+                continue
+            config = record.client.mcp_config
+            if (
+                allowed_stdio_commands is not None
+                and config.type == "stdio_mcp"
+                and config.command not in allowed_stdio_commands
+            ):
+                failed[record.client.name] = (
+                    f"Stdio MCP command {config.command!r} is not in "
+                    "this service's allowed stdio commands."
+                )
                 continue
             try:
                 await workspace.add_mcp(

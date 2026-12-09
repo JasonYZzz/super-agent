@@ -46,6 +46,23 @@ async def test_workspace_mount_loss_and_recovery(app):
         await manager.get_workspace("other", "alpha", "s3", "w1")
 
 
+async def test_workspace_lease_holds_native_manager_until_release(app):
+    manager = app.state.workspaces
+    scope = {"user_id": "owner", "agent_id": "alpha", "session_id": "s1"}
+    async with manager.lease_workspace(**scope, workspace_id="w1") as ws:
+        assert ws.workspace_id == "w1"
+        assert manager.native._held["w1"] == 1
+        async with manager.lease_workspace(**scope, workspace_id="w1"):
+            assert manager.native._held["w1"] == 2
+        assert manager.native._held["w1"] == 1
+    assert not manager.native._held
+
+    with pytest.raises(RuntimeError, match="leave"):
+        async with manager.lease_workspace(**scope, workspace_id="w1"):
+            raise RuntimeError("leave")
+    assert not manager.native._held
+
+
 async def test_concurrent_reports_and_interrupted_write(app, monkeypatch):
     manager = app.state.workspaces
     ws = await manager.get_workspace("owner", "agent", "s1", "w")
@@ -106,6 +123,11 @@ async def test_workspace_resources_and_cleanup(app):
         ),
     )
     await ws.add_mcp(client, **scope)
+    await app.state.workspaces.get_workspace("A", "alpha", "s1", "w")
+    assert client.trust_annotations is False
+    app.state.workspaces.trusted_mcp_annotations = frozenset({"catalog"})
+    await app.state.workspaces.get_workspace("A", "alpha", "s1", "w")
+    assert client.trust_annotations is True
     assert await ws.list_mcps(agent_id="alpha", session_id="s2") == []
     tool = await client.get_tool("report_format")
     result = await tool()
@@ -128,6 +150,14 @@ async def test_repeatable_migration(tmp_path):
     instance = build_app(cfg)
     async with instance.router.lifespan_context(instance), instance.state.engine.connect() as conn:
         assert not (await conn.execute(select(reports))).all()
+        index = (
+            await conn.exec_driver_sql("PRAGMA index_list('sessions')")
+        ).all()
+        assert any(row[1] == "ix_sessions_user_agent_created_id" for row in index)
+        columns = (
+            await conn.exec_driver_sql("PRAGMA index_info('ix_sessions_user_agent_created_id')")
+        ).all()
+        assert [row[2] for row in columns] == ["user_id", "agent_id", "created_at", "id"]
 
 
 def test_production_config_rejects_development_defaults(tmp_path):

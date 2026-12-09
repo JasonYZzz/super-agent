@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     allowed_origins: list[str] = []
     grants_file: Path | None = None
     mcp_url: str | None = None
+    allowed_stdio_commands: list[str] | None = []
+    trusted_mcp_annotations: list[str] = []
     mcp_hub: bool = True
     mcp_hub_base_url: str = "https://api.mcp.github.com"
     mcp_hub_token: SecretStr | None = None

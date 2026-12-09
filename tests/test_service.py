@@ -123,6 +123,11 @@ async def test_two_replicas_share_approvals_and_results(tmp_path, action):
             )
 
         assert await listing() == []
+        if action == "deny":
+            # Changing mode on another replica must not answer the parked approval.
+            (await b.patch(f"/sessions/{session}", params=ids, json={"permission_mode": "bypass"})).raise_for_status()
+            await status(a, ids, "awaiting_permission")
+            assert await listing() == []
         if action == "interrupt":
             (
                 await b.post(f"/sessions/{session}/interrupt", params={"agent_id": agent})
@@ -223,6 +228,7 @@ async def test_local_api_contract(tmp_path):
         ).status_code == 403
         schema = (await client.get("/openapi.json")).raise_for_status().json()
         assert schema["x-harness"] == {
+            "live_permission_mode": True,
             "session_permission_modes": [
                 "default",
                 "accept_edits",
@@ -350,6 +356,43 @@ async def test_business_tools_follow_permission_mode(tmp_path, mode, expected_st
             .json()
         )
         assert len(listing["entries"]) == report_count
+
+
+async def test_switch_permission_mode_while_reply_is_running(tmp_path, monkeypatch):
+    from super_agent.demo_model import DemoModel
+
+    entered, resume = asyncio.Event(), asyncio.Event()
+    generate = DemoModel._call_api
+
+    async def paused(model, *args, **kwargs):
+        entered.set()
+        await resume.wait()
+        return await generate(model, *args, **kwargs)
+
+    monkeypatch.setattr(DemoModel, "_call_api", paused)
+    async with running(Settings(data_dir=tmp_path)) as (_, client):
+        await seed(tmp_path)
+        ids = await create(client)
+        path = "/sessions/" + ids["session_id"]
+        body = {"permission_mode": "explore"}
+        message = {"name": "user", "role": "user", "content": [{"type": "text", "text": "report"}]}
+        (await client.post("/chat/", json={**ids, "input": message})).raise_for_status()
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            assert (await client.patch(path, params=ids, json={"name": "other"})).status_code == 409
+            assert (await client.patch(path, params={"agent_id": "wrong"}, json=body)).status_code == 404
+            (await client.patch(path, params=ids, json=body)).raise_for_status()
+        finally:
+            resume.set()
+        await status(client, ids, "idle")
+        sessions = (await client.get("/sessions/", params=ids)).json()["sessions"]
+        state = sessions[0]["session"]["state"]
+        assert state["permission_context"]["mode"] == "explore"
+        history = (await client.get(path + "/messages", params=ids)).json()["messages"]
+        assert any(
+            block.get("state") == "denied" and "explore" in str(block.get("output"))
+            for msg in history for block in msg["content"] if block["type"] == "tool_result"
+        )
 
 
 @pytest.fixture
@@ -538,6 +581,17 @@ async def test_native_budget_finishes_reply_without_publishing(tmp_path):
             )
         ).json()["entries"]
         assert entries == []
+
+
+async def test_workspace_text_editing_stays_disabled(tmp_path):
+    async with running(Settings(data_dir=tmp_path)) as (app, client):
+        ids = await create(client)
+        params = {**ids, "path": "notes.txt"}
+        assert (await client.get("/workspace/files/edit-access", params=params)).status_code == 404
+        assert (await client.get("/workspace/files/text", params=params)).status_code == 404
+        assert (await client.put("/workspace/files/text", params=params, json={})).status_code == 404
+        assert "/workspace/files/edit-access" not in app.openapi()["paths"]
+        assert "/workspace/files/text" not in app.openapi()["paths"]
 
 
 async def test_deleted_session_revokes_issued_download(tmp_path):

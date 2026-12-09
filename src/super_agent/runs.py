@@ -637,9 +637,10 @@ class CoreRuns:
             answer = final_answer(msg)
             media = bool(msg.get_content_blocks("data"))
             capped = msg.finished_reason == "exceed_max_iters"
+            truncated = msg.finished_reason == "length"
             if (
                 d["request"].get("conversation")
-                and msg.finished_reason in {"completed", "exceed_max_iters"}
+                and msg.finished_reason in {"completed", "exceed_max_iters", "length"}
                 and not acceptance(d)
                 and d.get("sent_notes", 0) == len(d.get("supplements", []))
                 and (answer or media)
@@ -648,7 +649,9 @@ class CoreRuns:
                 await self.store.move(
                     row,
                     "succeeded",
-                    "已达到单次回复的最大步数，返回当前结论"
+                    "模型输出达到长度上限，返回当前内容"
+                    if truncated
+                    else "已达到单次回复的最大步数，返回当前结论"
                     if capped
                     else "模型已返回媒体结果"
                     if media and not answer
@@ -658,7 +661,7 @@ class CoreRuns:
                     reason=None,
                     result={
                         "kind": "answer",
-                        "quality": "partial" if capped else "complete",
+                        "quality": "partial" if capped or truncated else "complete",
                         "conclusion": answer,
                         # The reply's own closing text is the answer, so the client shows it in place.
                         "origin": "reply",

@@ -13,7 +13,6 @@ from agentscope.app._service import ResourceAccessService
 from agentscope.app.deps import get_current_user_id, get_resource_access_service
 from agentscope.app.hub import GitHubMCPHub
 from agentscope.app.message_bus import InMemoryMessageBus, RedisMessageBus
-from agentscope.app.storage import AsyncSQLAlchemyStorage
 from agentscope.credential import DashScopeCredential
 from agentscope.middleware import TracingMiddleware
 from fastapi import Depends, FastAPI, HTTPException, Response
@@ -34,6 +33,7 @@ from .library import library_routes
 from .memory import ScopedAgenticMemory
 from .memory_api import memory_routes
 from .model_catalog import DASHSCOPE_PROVIDER, CatalogResponse, dashscope_catalog
+from .permissions import LivePermissions, SessionStorage
 from .plugins import WorkspaceTools
 from .records import bindings, metadata, service_engine
 from .run_api import run_routes
@@ -71,9 +71,6 @@ def build_app(
     cfg.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     secret = signing_secret(cfg)
     engine = service_engine(cfg.sql_url)
-    storage = AsyncSQLAlchemyStorage(
-        cfg.sql_url, engine=engine, create_tables=cfg.environment == "local"
-    )
     pool = None
     if message_bus is None:
         if cfg.redis_url:
@@ -81,7 +78,10 @@ def build_app(
             message_bus = RedisMessageBus(connection_pool=pool)
         else:
             message_bus = InMemoryMessageBus()
-    manager = BoundWorkspaces(make_manager(cfg), engine)
+    storage = SessionStorage(
+        cfg.sql_url, engine=engine, create_tables=cfg.environment == "local", message_bus=message_bus
+    )
+    manager = BoundWorkspaces(make_manager(cfg), engine, cfg.trusted_mcp_annotations)
     if mcp_hubs is None:
         mcp_hubs = (
             [
@@ -113,11 +113,12 @@ def build_app(
 
     async def middlewares(user_id, agent_id, session_id, workspace):
         run = await core.store.one(owner=user_id, active_session=session_id)
+        permissions = LivePermissions(storage, user_id, agent_id, session_id)
         trace = [TracingMiddleware()] if cfg.trace else []
         if run and not run["data"]["request"].get("conversation"):
             # The legacy evidenced-analysis run keeps its restricted tool set.
             tools = RunTools(run, core, workspace)
-            return [tools, *trace, core.guard(run, tools)]
+            return [permissions, tools, *trace, core.guard(run, tools)]
         chain = [WorkspaceTools(engine, user_id, session_id, workspace)]
         if cfg.agentic_memory:
             chain.append(ScopedAgenticMemory(engine, user_id, agent_id, cfg.memory_async_retrieval))
@@ -127,7 +128,7 @@ def build_app(
             chain.insert(0, tools)
         # Every interactive agent gets the same guard: the task's remaining budget for a run,
         # otherwise a ceiling that only stops a runaway reply.
-        return [*chain, core.guard(run, tools)]
+        return [permissions, *chain, core.guard(run, tools)]
 
     knowledge_manager = blob_store = None
     if cfg.local_rag:
@@ -149,6 +150,7 @@ def build_app(
         skill_hubs=skill_hubs,
         extra_agent_middlewares=middlewares,
         download_secret=secret,
+        allowed_stdio_commands=cfg.allowed_stdio_commands,
         enable_scheduler=cfg.scheduler,
         enable_channel_worker=False,
         knowledge_base_manager=knowledge_manager,
@@ -223,7 +225,7 @@ def build_app(
     app.include_router(run_routes(core))
     app.include_router(composer_routes(storage, manager, engine))
     app.include_router(export_routes(storage, manager, engine, secret))
-    app.include_router(library_routes(storage, manager))
+    app.include_router(library_routes(storage, manager, cfg.allowed_stdio_commands))
     app.include_router(import_routes(storage, manager, engine, native.state.skill_hubs))
     if cfg.agentic_memory:
         app.include_router(memory_routes(engine))
@@ -259,6 +261,7 @@ def build_app(
             schema["components"]["schemas"].update(local_schema["components"]["schemas"])
             schema["info"]["title"] = app.title
             schema["x-harness"] = {
+                "live_permission_mode": True,
                 "session_permission_modes": list(cfg.session_permission_modes),
                 "workspace_exports": True,
                 "agentic_memory": cfg.agentic_memory,
@@ -276,6 +279,8 @@ def build_app(
             schema["paths"] = {
                 p: v for p, v in schema["paths"].items() if not p.startswith("/sop/")
             }
+            for path in ("/workspace/files/edit-access", "/workspace/files/text"):
+                schema["paths"].pop(path, None)
             if cfg.oidc_issuer:
                 schema["components"].setdefault("securitySchemes", {})["Bearer"] = {
                     "type": "http",

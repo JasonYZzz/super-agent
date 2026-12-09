@@ -1,6 +1,6 @@
 # 通用助手的对话与执行设计
 
-2026-11-24 · 第六版 · Python AgentScope 2.0.12
+2026-11-24 · 第六版；2026-12-09 升级 · Python AgentScope 2.0.13
 
 ## 使用入口
 
@@ -31,7 +31,7 @@
 | 执行与恢复 | 原生 Agent Service 调度回复。Run 记录跨轮进度、已应用的版本、预算和可重放事件。本地受管作业写入启动、心跳和退出回执。调度器根据回执与交付状态推进。 |
 | 验收 | 文本分析核对材料引文与步骤；科研报告校验发布清单、来源与文件摘要；演示稿复用同一会话的已验收报告。解释性结论保留局限。 |
 | 用户交互 | 同一聊天记录内显示进度、追问、授权、取消、补充和文件。以 Run 关联的消息编号合并原生回复与业务结果。旧任务详情链接重定向至所属会话。 |
-| 停止条件 | 模型停止调用工具并给出最终文字即完成，需要验收的委托以提交结论为准。回复结束仍未交付时带原因和未完成项续跑，默认最多两次。模型缺失、输入或授权不足、预算用尽、续跑超限、外部状态未知分别显示原因。进程故障后使用原操作的持久化回执对账。 |
+| 停止条件 | 模型停止调用工具并给出最终文字即完成，需要验收的委托以提交结论为准。`length` 表示模型输出被截断：普通对话保留内容并标记部分完成，验收任务带原因续跑且默认最多两次，截断的工具调用不执行。模型缺失、输入或授权不足、预算用尽、续跑超限、外部状态未知分别显示原因。进程故障后使用原操作的持久化回执对账。 |
 
 同一会话最多有一个活动 Run。提交幂等键绑定用户及请求内容，控制指令带版本条件，状态与事件在同一 SQL 事务写入。主动重试创建单独执行记录并重新要求远程授权。授权按钮记录本次远程处理的显式同意。通用助手的模型使用 AgentScope 为当前会话装配的工作区工具、已连接的 MCP、浏览器启用的工具和项目扩展（包括启用时的记忆）。工具调用遵循会话权限。旧的非对话受管接口仍使用限定工具集。客户端工具定义随对话请求保存，供同次执行的后续轮次使用。
 
@@ -56,7 +56,7 @@
 | Python 持久化 | 回复暂停时可从已保存的 AgentState 恢复。ChatService 在执行收尾路径写入消息、会话状态和事件游标，写入期间持有相应锁。后台工具有结果回送与唤醒。 | 任意时刻进程被强杀，仍可能丢失最近的执行进度。SQL 独立记录业务阶段和外部操作回执，恢复时对齐最后已保存的原生状态。 |
 | Java Durable | 此次核查的 Java 文档标注为开发阶段。逻辑任务身份可跨执行尝试保存，工具结果接收和应用分开记录；外部效果未知时支持核实。 | 项目的 run_id 对应 Java 的 Turn 语义，attempt 对应一次执行尝试，reply_id 保留 Python 含义。沿用现有 API 命名；借鉴恢复边界与所有权，不引入 JVM 或第二套 Agent 服务。 |
 
-依据：[Python 运行智能体（2.0.12）](https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/agent/run-agent) · [Python Skill（2.0.12）](https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/tool/skill) · [Python Agent Service（2.0.12）](https://docs.agentscope.io/zh/versions/2.0.12/deploy/agent-service) · [Java Durable 本次核查的源码版本](https://github.com/agentscope-ai/agentscope-java/blob/decbe550021f78958becb5dab5cebf3fd02387e9/docs/dev/zh/docs/harness/durable.md)
+依据：[Python 运行智能体（2.0.13）](https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/agent/run-agent) · [Python Skill（2.0.13）](https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/tool/skill) · [Python Agent Service（2.0.13）](https://docs.agentscope.io/zh/versions/2.0.13/deploy/agent-service) · [Java Durable 本次核查的源码版本](https://github.com/agentscope-ai/agentscope-java/blob/decbe550021f78958becb5dab5cebf3fd02387e9/docs/dev/zh/docs/harness/durable.md)
 
 ### 贯穿样例：research-landscape-report
 

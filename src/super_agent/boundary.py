@@ -5,6 +5,7 @@ import logging
 
 from agentscope.event import ExternalExecutionResultEvent, UserConfirmResultEvent
 from agentscope.message import Msg
+from agentscope.permission import PermissionMode
 from fastapi import HTTPException
 from pydantic import ValidationError
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -45,6 +46,11 @@ class ServiceBoundary(BaseHTTPMiddleware):
             request.scope["headers"] = [*headers, (b"x-user-id", principal.owner.encode())]
             if path == "/sop" or path.startswith("/sop/"):
                 raise HTTPException(404, "Feature not enabled")
+            if path in {
+                "/workspace/files/edit-access",
+                "/workspace/files/text",
+            }:
+                raise HTTPException(404, "Workspace file editing is not enabled")
             if (
                 path.startswith(
                     (
@@ -79,6 +85,23 @@ class ServiceBoundary(BaseHTTPMiddleware):
                     and body["permission_mode"] not in self.session_modes
                 ):
                     raise HTTPException(403, "Unsupported permission mode")
+                if (
+                    request.method == "PATCH"
+                    and path.startswith("/sessions/")
+                    and path.count("/") == 2
+                    and set(body) == {"permission_mode"}
+                    and body["permission_mode"] is not None
+                ):
+                    agent_id = request.query_params.get("agent_id")
+                    if not agent_id:
+                        raise HTTPException(422, "Missing agent_id")
+                    record = await self.storage.set_permission_mode(
+                        principal.owner, agent_id, path.rsplit("/", 1)[1],
+                        PermissionMode(body["permission_mode"]),
+                    )
+                    if record is None:
+                        raise HTTPException(404, "Session not found")
+                    return JSONResponse(record.model_dump(mode="json"))
                 if path == "/chat" or path.startswith("/chat/queue"):
                     await self.validate_chat(body, principal.owner)
             if path == "/workspace/status" and request.query_params.get("cwd"):

@@ -23,7 +23,7 @@ wheels = [
 
 [[package]]
 name = "agentscope"
-version = "2.0.12"
+version = "2.0.13"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiofiles" },
@@ -58,9 +58,9 @@ dependencies = [
     { name = "tree-sitter-bash" },
     { name = "tzdata" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/af/89/6be48991749ac9e5eb3a0924eae36f9d10d93a7828fcff609c24b4102a96/agentscope-2.0.12.tar.gz", hash = "sha256:8320bcb97f6e4ab5f5b19bae2850729f9accfb422f217e23a4d9bd65f335b0eb", size = 1208916, upload-time = "2026-11-16T07:01:04.075Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0d/9c/28d06c05b8ea9b236dbcb9a9d17cd61b6d71c547a2d103fb4cd5739ef7d3/agentscope-2.0.13.tar.gz", hash = "sha256:6a444e64de6f389b06fcc169931f82dc212b40b8e8f8a670276ca37c0aad08b8", size = 1326448, upload-time = "2026-12-08T03:49:49.34Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/15/38/3b336199f88d1e965705f2e2b729c388ff0559d4b288f85aa39d090c6ab6/agentscope-2.0.12-py3-none-any.whl", hash = "sha256:8fbf5f3c303c9c38d1ed98384275c744e0701c4b9a3febeece87e42e2ccc39b1", size = 1570820, upload-time = "2026-11-16T07:01:01.553Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/3a/f950649d07d63a5b892df0ecccd7227c264314c20361df3f69f0c20df1f7/agentscope-2.0.13-py3-none-any.whl", hash = "sha256:8de023d3b7f72a3900129a019b97c780834b964089b09f6163c03457d9d9231a", size = 1700352, upload-time = "2026-12-08T03:49:47.98Z" },
 ]
 
 [package.optional-dependencies]
@@ -712,15 +712,15 @@ wheels = [
 
 [[package]]
 name = "fakeredis"
-version = "2.40.0"
+version = "2.41.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "redis" },
     { name = "sortedcontainers" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/61/d0/8cbd1339c2a606a0ceda74e1a181248d372bb2c66bc6cf9d954871839ff9/fakeredis-2.40.0.tar.gz", hash = "sha256:16eb05a3e97c37a033c73d1da7e885eb2aa47ba7604cc377144339efa2780a02", size = 332674, upload-time = "2026-10-14T12:46:01.851Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8e/74/1d78df11d3c168a7fe4e11315e77b762c1f89b8ddeaeb0f0486c55fd64cd/fakeredis-2.41.0.tar.gz", hash = "sha256:a10d97197e6c6e9e98affc10abba9fb0efa9bc5671bbc425dca7f47063c2c577", size = 351444, upload-time = "2026-11-23T14:47:49.136Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c7/e4/6919d3653d72c53d1fb22c97ceb6fa3664cad302994e90ee52279f7eb394/fakeredis-2.40.0-py3-none-any.whl", hash = "sha256:b155ef2442134372eb1cc5664cf5638ccbe0a6dde9d1942153708e2782f315c9", size = 204148, upload-time = "2026-10-14T12:46:00.014Z" },
+    { url = "https://files.pythonhosted.org/packages/3a/47/1a20be7813c4f079b478d9d2c54fcfc4178062a3acd028dd289cdced3904/fakeredis-2.41.0-py3-none-any.whl", hash = "sha256:9a2bb58889e8bf646b991324ac4d226a3ae74a3bdde7b6e533c7072c853f236e", size = 211330, upload-time = "2026-11-23T14:47:47.667Z" },
 ]
 
 [package.optional-dependencies]
@@ -2611,10 +2611,10 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agentscope", extras = ["service", "storage-sql", "storage-redis"], specifier = "==2.0.12" },
-    { name = "agentscope", extras = ["vdb-qdrant"], marker = "extra == 'local-rag'", specifier = "==2.0.12" },
-    { name = "agentscope", extras = ["workspace-docker"], marker = "extra == 'docker'", specifier = "==2.0.12" },
-    { name = "agentscope", extras = ["workspace-k8s"], marker = "extra == 'k8s'", specifier = "==2.0.12" },
+    { name = "agentscope", extras = ["service", "storage-sql", "storage-redis"], specifier = "==2.0.13" },
+    { name = "agentscope", extras = ["vdb-qdrant"], marker = "extra == 'local-rag'", specifier = "==2.0.13" },
+    { name = "agentscope", extras = ["workspace-docker"], marker = "extra == 'docker'", specifier = "==2.0.13" },
+    { name = "agentscope", extras = ["workspace-k8s"], marker = "extra == 'k8s'", specifier = "==2.0.13" },
     { name = "aiosqlite" },
     { name = "asyncpg" },
     { name = "cryptography" },
@@ -2627,7 +2627,7 @@ provides-extras = ["local-rag", "k8s", "docker"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "fakeredis", extras = ["lua"] },
+    { name = "fakeredis", extras = ["lua"], specifier = ">=2.41.0" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },

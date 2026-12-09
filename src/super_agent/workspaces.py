@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import secrets
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from agentscope.app.workspace_manager import (
@@ -21,7 +22,14 @@ log = logging.getLogger(__name__)
 
 def make_manager(cfg: Settings):
     mcps = (
-        [MCPClient(name="enterprise", mcp_config=HttpMCPConfig(url=cfg.mcp_url), is_stateful=False)]
+        [
+            MCPClient(
+                name="enterprise",
+                mcp_config=HttpMCPConfig(url=cfg.mcp_url),
+                is_stateful=False,
+                trust_annotations="enterprise" in cfg.trusted_mcp_annotations,
+            )
+        ]
         if cfg.mcp_url
         else []
     )
@@ -59,10 +67,11 @@ def make_manager(cfg: Settings):
 class BoundWorkspaces(WorkspaceManagerBase):
     """Verify a volume marker against SQL before returning an existing binding."""
 
-    def __init__(self, native, engine):
+    def __init__(self, native, engine, trusted_mcp_annotations=()):
         super().__init__()
         self.native = native
         self.engine = engine
+        self.trusted_mcp_annotations = frozenset(trusted_mcp_annotations)
 
     def bind_storage(self, storage):
         self.native.bind_storage(storage)
@@ -85,6 +94,19 @@ class BoundWorkspaces(WorkspaceManagerBase):
 
     async def get_workspace(self, user_id, agent_id, session_id, workspace_id=None):
         ws = await self.native.get_workspace(user_id, agent_id, session_id, workspace_id)
+        return await self._verify_workspace(ws, user_id, agent_id, session_id)
+
+    @asynccontextmanager
+    async def lease_workspace(self, user_id, agent_id, session_id, workspace_id=None):
+        async with self.native.lease_workspace(
+            user_id=user_id,
+            agent_id=agent_id,
+            session_id=session_id,
+            workspace_id=workspace_id,
+        ) as ws:
+            yield await self._verify_workspace(ws, user_id, agent_id, session_id)
+
+    async def _verify_workspace(self, ws, user_id, agent_id, session_id):
         wid = ws.workspace_id
         backend = ws.get_backend()
         suffix = hashlib.sha256(wid.encode()).hexdigest()
@@ -102,7 +124,7 @@ class BoundWorkspaces(WorkspaceManagerBase):
                 ).returning(bindings.c.workspace)
                 if (await conn.execute(stmt)).scalar_one_or_none() is not None:
                     await backend.write_file(path, marker.encode())
-                    return ws
+                    return await self._apply_mcp_policy(ws, agent_id, session_id)
                 row = (await conn.execute(query)).mappings().one()
             if row["owner"] != user_id:
                 raise PermissionError("Workspace owner mismatch")
@@ -112,4 +134,9 @@ class BoundWorkspaces(WorkspaceManagerBase):
             ):
                 log.error("Workspace mount identity mismatch workspace=%s", wid)
                 raise RuntimeError("Workspace storage unavailable: restore the original volume")
+        return await self._apply_mcp_policy(ws, agent_id, session_id)
+
+    async def _apply_mcp_policy(self, ws, agent_id, session_id):
+        for client in await ws.list_mcps(agent_id=agent_id, session_id=session_id):
+            client.trust_annotations = client.name in self.trusted_mcp_annotations
         return ws

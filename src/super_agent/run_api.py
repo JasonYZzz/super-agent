@@ -9,7 +9,7 @@ import zipfile
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from starlette.background import BackgroundTask
 
 from .conversation import send_turn
@@ -84,6 +84,32 @@ def run_routes(core):
     async def events(request: Request, rid: str, after: int = Query(default=0, ge=0)):
         await owned(request, rid)
         return await core.store.history(rid, after)
+
+    @router.get("/runs/{rid}/skills/{name}")
+    async def skill_document(request: Request, rid: str, name: str):
+        row = await owned(request, rid)
+        skill = row["data"].get("skills", {}).get(name)
+        if not skill or "markdown" not in skill:
+            raise HTTPException(404, "技能文档不存在")
+        return PlainTextResponse(skill["markdown"], headers={"Cache-Control": "no-store"})
+
+    @router.get("/runs/{rid}/attachments/{index}")
+    async def attachment_file(request: Request, rid: str, index: int):
+        row = await owned(request, rid)
+        data = row["data"]
+        items = data.get("initial_attachments", data["request"].get("attachments", []))
+        if not 0 <= index < len(items):
+            raise HTTPException(404, "附件不存在")
+        item = items[index]
+        asset = item.get("asset", "")
+        if not re.fullmatch(r"[a-f0-9]{64}", asset):
+            raise HTTPException(404, "附件不存在")
+        target = core.files / "inputs" / request.state.principal.owner / asset
+        if not target.is_file():
+            raise HTTPException(404, "附件不存在")
+        return FileResponse(target, filename=Path(item["filename"]).name,
+                            media_type="application/octet-stream",
+                            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     def delivery_path(row, path, expected):
         if row["data"]["result"].get("kind") == "workspace":

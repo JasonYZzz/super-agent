@@ -1,6 +1,6 @@
 # Super Agent Harness
 
-Super Agent Harness 基于 AgentScope 2.0.12，提供 Python API 和 Web 聊天界面。它复用原生会话、工具权限、审批和 SSE，并提供工作区、Skill 与 MCP 管理、可跨轮继续的任务和文件交付。随仓库提供可离线运行的工单示例。
+Super Agent Harness 基于 AgentScope 2.0.13，提供 Python API 和 Web 聊天界面。它复用原生会话、工具权限、审批和 SSE，并提供工作区、Skill 与 MCP 管理、可跨轮继续的任务和文件交付。随仓库提供可离线运行的工单示例。
 
 [本地启动](#在本机运行) · [Web UI](#本地-web-ui) · [通用助手 API](#通用助手-api) · [部署](deploy/README.md) · [设计与验收](#设计与验收)
 
@@ -87,6 +87,8 @@ uv run --frozen uvicorn super_agent.app:build_app --factory --host 127.0.0.1 --p
 聊天模型列表按 DashScope 凭证配置的官方 Base URL 读取 `/models`，可发现新上线的聊天模型。目录不可用时回退到 AgentScope 随包模型卡。
 
 使用 `demo --prepare` 输出的启动命令可以直接打开本地知识库目录并连接本地界面。自行启动本地 API 时设置 `HARNESS_ALLOWED_ORIGINS='["http://127.0.0.1:5173"]'`。在另一个终端执行 `./scripts/start_web_ui.sh`，然后打开 [本地 Web UI](http://127.0.0.1:5173)。在连接页填写服务地址 `http://127.0.0.1:8000` 和本地显示名 `operator`。准备过示例数据后，可在 Agent 列表打开“工单核对助手 v1”。输入框上方可以选择会话工作目录；确认报告后，可在旁边的“工作区报告”列表下载已发布的文件。
+
+文字对话进行中，点击输入框底部加号旁的权限模式即可切换。服务在下一次工具权限检查时读取新模式。已经开始的工具继续执行，已弹出的审批仍需单独处理。
 
 在聊天输入框键入 `@` 可浏览并引用工作区中的文件或文件夹。输入 `/` 可选当前工作区的技能、个人技能库中的技能、插件工具、已连接的 MCP 工具和已启用的浏览器工具。选择技能库中的技能时，先加入当前工作区，确认可用后再添加到草稿。也可以点击输入框上方的对应按钮。选中的项目随消息交给 Agent，模型仍按会话权限调用工具。也可通过聊天面板从个人库添加技能或 MCP。
 
@@ -183,6 +185,10 @@ uv build --wheel
 | `HARNESS_REPORT_SKILL_DIR`、`HARNESS_REPORT_PYTHON` | 运营者登记的科研报告 Skill 目录与 Python 解释器。已装备的同名包须匹配默认目录指纹，或匹配运营者显式登记的兼容版本。 |
 | `HARNESS_PPT_SKILL_DIR`、`HARNESS_PPT_PYTHON` | 可选的演示稿 Skill 与含 python-pptx 的解释器。 |
 | `HARNESS_DATA_DIR` | 保存 `core-runs/inputs`、`snapshots`、`jobs`。备份和恢复时需与数据库配套。 |
+| `HARNESS_ALLOWED_STDIO_COMMANDS` | 新增 stdio MCP 允许的命令精确列表，默认 `[]` 表示全部禁止，同时覆盖直接注册和资源库入口。确有需要时配置受控可执行文件的绝对路径；设为 `null` 会关闭限制，不建议生产使用。已有工作区配置仍需单独盘点。 |
+| `HARNESS_TRUSTED_MCP_ANNOTATIONS` | 允许信任其 `readOnlyHint` 的 MCP 客户端名称列表，默认 `[]`。其他 MCP 的自报只读标注不会绕过工具审批；每次装配都会重新应用该策略。 |
+
+AgentScope 2.0.13 新增的工作区文本读取、编辑接口在本服务中保持关闭，不绕过既有工具审批和已发布报告下载边界。模型因输出长度上限终止时，普通对话保留当前内容并标记为部分完成；需要验收的任务继续受 `HARNESS_RUN_CONTINUATION_LIMIT` 约束。升级已有数据库前先创建快照，再执行 `python -m super_agent.migrate`，以应用包含会话列表索引在内的 Alembic 迁移。
 
 升级受管 Skill 时，先比对可信安装源与工作区包的完整快照摘要，用部署的解释器运行本地预检。需要并行支持多个版本时，在 `HARNESS_DATA_DIR/core-runs/registered-versions/<技能名>.json` 保存已核对的 SHA-256 字符串数组。服务受理时读取该文件，只按完整指纹匹配；新版本沿用该技能配置的解释器、启动参数和交付契约。默认目录和旧执行固定的快照仍可使用。实际任务的远程处理需在聊天里单独授权。
 

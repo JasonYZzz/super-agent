@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from agentscope.message import TextBlock, ToolCallBlock
-from agentscope.model import ChatResponse, ChatUsage
+from agentscope.model import ChatResponse, ChatUsage, FinishedReason
 from test_service import create, running
 
 from super_agent.run_files import PPT, REPORT, report_result
@@ -1232,6 +1232,55 @@ async def test_plain_chat_ends_with_the_models_final_text(tmp_path, monkeypatch)
         assert "该目录目前没有项目文件" in prompts[-1]
         trail = await details(client, row["id"])
         assert "续跑" not in "".join(trail) and "回复已保存" in trail
+
+
+async def test_length_limited_chat_returns_partial_content(tmp_path, monkeypatch):
+    from super_agent.demo_model import DemoModel
+
+    async def model(self, model_name, messages, **kwargs):
+        return ChatResponse(
+            content=[TextBlock(text="这是被截断的部分回答。")],
+            is_last=True,
+            finished_reason=FinishedReason.LENGTH,
+            usage=ChatUsage(input_tokens=4, output_tokens=1, time=0),
+        )
+
+    monkeypatch.setattr(DemoModel, "_call_api", model)
+    async with running(Settings(data_dir=tmp_path)) as (_, client):
+        home = await assistant(client)
+        row = await send(client, home, "length", "生成回答")
+        done = await wait(client, row["id"], {"succeeded"})
+        assert done["result"] == {
+            "kind": "answer",
+            "quality": "partial",
+            "conclusion": "这是被截断的部分回答。",
+            "origin": "reply",
+        }
+        assert "模型输出达到长度上限" in done["detail"]
+
+
+async def test_length_limited_tool_call_has_no_business_side_effect(tmp_path, monkeypatch):
+    from sqlalchemy import select
+
+    from super_agent.demo_model import DemoModel
+    from super_agent.records import reports
+
+    async def model(self, model_name, messages, **kwargs):
+        return ChatResponse(
+            content=[invoke("publish_report", text="不得发布")],
+            is_last=True,
+            finished_reason=FinishedReason.LENGTH,
+            usage=ChatUsage(input_tokens=4, output_tokens=1, time=0),
+        )
+
+    monkeypatch.setattr(DemoModel, "_call_api", model)
+    async with running(Settings(data_dir=tmp_path)) as (app, client):
+        home = await assistant(client)
+        row = await send(client, home, "length-tool", "使用 evidence-analysis 核对材料")
+        stalled = await wait(client, row["id"], {"waiting_user"})
+        assert stalled["reason"] == "stalled"
+        async with app.state.engine.connect() as conn:
+            assert not (await conn.execute(select(reports))).all()
 
 
 async def test_selected_working_directory_reaches_the_prompt(tmp_path, monkeypatch):

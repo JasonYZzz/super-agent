@@ -142,11 +142,54 @@ async def test_default_hub_registration(tmp_path, enabled, mcp_ids, skill_ids):
         ] == skill_ids
 
 
+async def test_stdio_allowlist_covers_direct_and_library_routes(tmp_path):
+    app = build_app(Settings(data_dir=tmp_path), mcp_hubs=[ReferenceMCPHub()], skill_hubs=[])
+    async with running(app) as (_, client):
+        ids = await create_session(client)
+        direct = await client.post(
+            "/workspace/mcp",
+            params=ids,
+            json={
+                "name": "direct",
+                "is_stateful": True,
+                "mcp_config": {
+                    "type": "stdio_mcp",
+                    "command": sys.executable,
+                    "args": [str(Path(__file__).with_name("reference_mcp.py"))],
+                },
+            },
+        )
+        assert direct.status_code == 403
+        installed = (
+            (
+                await client.post(
+                    "/hub/mcp/local/cards/catalog/install",
+                    json={"values": {"token": "secret"}},
+                )
+            )
+            .raise_for_status()
+            .json()
+        )
+        rejected = (
+            (
+                await client.post(
+                    "/workspace/mcp/from-library",
+                    params=ids,
+                    json={"mcp_ids": [installed["id"]]},
+                )
+            )
+            .raise_for_status()
+            .json()
+        )
+        assert rejected["added"] == []
+        assert "not in this service's allowed stdio commands" in rejected["failed"]["catalog"]
+
+
 async def test_hub_library_workspace_lifecycle(tmp_path):
     mcp_hub = ReferenceMCPHub()
     skill_hub = ReferenceSkillHub()
     app = build_app(
-        Settings(data_dir=tmp_path),
+        Settings(data_dir=tmp_path, allowed_stdio_commands=[sys.executable]),
         mcp_hubs=[mcp_hub],
         skill_hubs=[skill_hub],
     )

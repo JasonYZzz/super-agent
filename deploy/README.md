@@ -4,8 +4,8 @@
 
 1. 使用仓库根目录作为构建上下文运行 `docker build -f deploy/Dockerfile -t super-agent-harness:0.1.0 .`。构建使用锁文件与 k8s extra。将已发布镜像摘要写入 API 与迁移作业两份清单。
 2. 应用 `k8s.yaml` 准备命名空间、工作区专用账号、API 工作负载身份、命名空间级 RBAC 和基础配置。工作区账号关闭自动挂载服务账户 token。通过集群的准入、网络策略与卷配额控制工作区对外访问、Pod 权限和命名空间总资源；允许 API 与原生 MCP 网关间的必要通信。
-3. 在 harness 命名空间通过现有密钥系统提供名为 `harness-connections` 的 Secret，包含 HARNESS_DATABASE_URL、HARNESS_REDIS_URL、HARNESS_DOWNLOAD_SECRET、HARNESS_OIDC_ISSUER、HARNESS_OIDC_AUDIENCE、HARNESS_OIDC_JWKS_URL。证书、密码和签名材料由环境注入。业务需要跨域 UI、共享文件或自定义存储类时，在同一部署中明确配置。
-4. 先提交 `migration-job.yaml`，等待 Job Complete。本次使用新的 Job 名称，已部署实例同样需要先执行该 Job。它执行官方 Alembic 迁移，并创建包括 `harness_memory_note`、`harness_skill_archive` 在内的扩展表。对已有库先做可恢复快照。未来变更扩展表字段需要附带显式版本迁移。
+3. 在 harness 命名空间通过现有密钥系统提供名为 `harness-connections` 的 Secret，包含 HARNESS_DATABASE_URL、HARNESS_REDIS_URL、HARNESS_DOWNLOAD_SECRET、HARNESS_OIDC_ISSUER、HARNESS_OIDC_AUDIENCE、HARNESS_OIDC_JWKS_URL。证书、密码和签名材料由环境注入。业务需要跨域 UI、共享文件或自定义存储类时，在同一部署中明确配置。ConfigMap 默认以 `HARNESS_ALLOWED_STDIO_COMMANDS: "[]"` 禁止新增 stdio MCP，并以 `HARNESS_TRUSTED_MCP_ANNOTATIONS: "[]"` 禁止 MCP 自报只读标注绕过审批；确有受信资源时按客户端名称和命令绝对路径精确放行。
+4. 先提交 `migration-job.yaml`，等待 Job Complete。本次使用新的 Job 名称，已部署实例同样需要先执行该 Job。它执行官方 Alembic 迁移，并创建包括 `harness_memory_note`、`harness_skill_archive` 在内的扩展表。AgentScope 2.0.13 还包含会话列表索引迁移，已有库必须先做可恢复快照再执行，不能只依赖 `create_tables`。未来变更扩展表字段需要附带显式版本迁移。
 5. 再应用 `api.yaml`。两个 API 共享业务记录、总线和签名密钥，入口使用已配置的 HTTPS 网关，关闭 SSE 缓冲和下载地址查询串日志。清单中 /readyz 探针读取扩展表并访问消息总线，仅返回状态码；通过带测试身份的 /health 和一轮工具调用验收数据链路。需要定时任务时，使用单独的单副本调度角色开启 HARNESS_SCHEDULER，设置 Recreate 更新策略。
 6. 使用两个不同租户、两条独立会话重复审批、下载和权限用例；同时从不同 API 访问同一会话。在真实集群验证同一 workspace_id 对应的 Pod/PVC、配额、TTL 回收和滚动升级，特别检查一台 API 关闭本地缓存时另一台仍在使用同一沙箱的行为。该项是双副本上线前的实测门槛。
 

@@ -1,6 +1,6 @@
-# 基于 AgentScope 2.0.12 原生服务的企业 Agent Harness 实施计划
+# 基于 AgentScope 2.0.13 原生服务的企业 Agent Harness 实施计划
 
-**架构决策（2026-11-23）**　服务入口采用稳定版 `agentscope==2.0.12` 的 Agent Service。`super-agent` 装配官方服务与业务扩展，框架负责消息入队、会话状态、模型和工具执行、权限确认、事件回放与后台唤醒。**本期以一个带工作区的普通会话作为最小完整交付单元，SOP 延后。** [目标架构图](docs/architecture.html) · [官方架构][service]
+**架构决策（2026-11-23；2026-12-09 升级）**　服务入口采用稳定版 `agentscope==2.0.13` 的 Agent Service。`super-agent` 装配官方服务与业务扩展，框架负责消息入队、会话状态、模型和工具执行、权限确认、事件回放与后台唤醒。**本期以一个带工作区的普通会话作为最小完整交付单元，SOP 延后。** [目标架构图](docs/architecture.html) · [官方架构][service]
 
 **试点完成条件**　企业用户从 Web UI 或原生 HTTP 创建会话，Agent 在绑定工作区中读取输入、调用经授权的工具、保存并交付结果。用户可以在流中确认或中断，刷新后能读到最终消息；服务重建后，原会话能重新打开原工作区并下载内容一致的文件。生产候选后端还须通过跨所有者和跨会话隔离测试。
 
@@ -10,14 +10,14 @@
 
 | 对象 | 本计划采用的依据 |
 |---|---|
-| 运行依赖 | Python ≥3.11，基础安装命令为 `uv pip install "agentscope==2.0.12"`。服务、驱动及沙箱依赖按部署角色安装，所有 AgentScope extras 均锁定同一版本。[PyPI 发布包][pypi] |
-| 文档 | 按官方中文索引覆盖 2.0.12 的 60 篇指南，包括入门、核心模块、服务端、FAQ 与迁移；另核对同版 OpenAPI。ReMe 作为可选记忆后端接入，独立产品文档不计入上述篇数。[版本首页][index] · [中文目录][catalog] · [OpenAPI][openapi] |
-| 源码 | 从本地 AgentScope 源码副本 读取 `v2.0.12`，对应 `28ab5ef6b1d8969c6ed8a3975c2063478a5c4986`。核对 PyPI wheel 的 SHA-256 为 `8fbf5f3c303c9c38d1ed98384275c744e0701c4b9a3febeece87e42e2ccc39b1`，其中 530 个框架 Python 文件均与标签内容相同。实施与 CI 使用发布包，示例 UI 取同一标签。[固定源码][tag] · [官方装配示例][example] |
-| 接口证据 | 在独立虚拟环境安装指定版本及服务 extras，装配并启动应用生命周期，从应用导出 OpenAPI。其 **91 个路径、117 个 HTTP 操作**与官方同版本规范的路径和方法集合一致。端点是否可用取决于后端配置，例如 RAG 要提供管理器。[工厂参数][factory] · [OpenAPI][openapi] |
+| 运行依赖 | Python ≥3.11，基础安装命令为 `uv pip install "agentscope==2.0.13"`。服务、驱动及沙箱依赖按部署角色安装，所有 AgentScope extras 均锁定同一版本。[PyPI 发布包][pypi] |
+| 文档 | 按官方中文索引覆盖 2.0.13 的 60 篇指南，包括入门、核心模块、服务端、FAQ 与迁移；另核对同版 OpenAPI。ReMe 作为可选记忆后端接入，独立产品文档不计入上述篇数。[版本首页][index] · [中文目录][catalog] · [OpenAPI][openapi] |
+| 源码 | `v2.0.13` 对应 `2a736ad65c8be91f59717bb6093af0d8f7633a98`，PyPI wheel 的 SHA-256 为 `8de023d3b7f72a3900129a019b97c780834b964089b09f6163c03457d9d9231a`。实施与 CI 使用发布包；业务 Web UI 保留既有定制，只按需适配上游事件与接口变化。[固定源码][tag] · [官方装配示例][example] |
+| 接口证据 | 在锁定环境安装指定版本及服务 extras，通过原生工厂导出 OpenAPI，得到 **97 个路径、124 个 HTTP 操作**。业务组合入口在此基础上保留原生契约、增加扩展路由，并从 schema 中移除已禁用的 SOP 与工作区文本编辑端点。端点是否可用取决于后端配置，例如 RAG 要提供管理器。[工厂参数][factory] · [OpenAPI][openapi] |
 
 ## 2. 核心能力与项目责任
 
-| 需求 | 2.0.12 原生能力与语义 | 本项目的最小工作 |
+| 需求 | 2.0.13 原生能力与语义 | 本项目的最小工作 |
 |---|---|---|
 | 身份与租户授权 | 服务资源按 `user_id` 归属。跨所有者共享提供 `ResourceAccessPolicyBase`、`READ/EDIT`，该版支持凭据、Agent、知识库。默认策略拒绝跨用户共享。HTTP 默认身份依赖读取 `X-User-ID`。 | 复用企业 SSO，把已经验证的身份映射为稳定、全局唯一的 owner ID；确有组织共享需求时将已有目录授权映射为 `ResourceRef`。沿用服务路由的所有权检查。[资源共享][sharing] · [身份依赖][identity-src] |
 | Agent 版本发布 | 原生接口管理 Agent 配置、schema 和 agent_id。 | 用现有 Git 与 CI/CD 管理配置和扩展包。并行试用两个版本时创建独立 agent_id，旧会话继续使用其原始配置和工作区绑定。[Agent 路由][agent-router] |
@@ -59,7 +59,7 @@
 
 | 使用环境 | 建议选择 | 文件持久化与上线条件 |
 |---|---|---|
-| 本地开发、可信单人联调 | LocalWorkspaceManager，显式选择 PER_AGENT，basedir 指向持久目录。裸 SDK 调试使用 LocalWorkspace(workdir=...) | 2.0.12 的本地 manager 按 workspace_id 缓存对象，实际目录由 basedir/agent_id 派生。同一 Agent 的不同逻辑绑定可能落入同一目录。开发时验证真实路径、工具读写与重开；PER_SESSION 参数本身不能提供宿主文件隔离 |
+| 本地开发、可信单人联调 | LocalWorkspaceManager，显式选择 PER_AGENT，basedir 指向持久目录。裸 SDK 调试使用 LocalWorkspace(workdir=...) | 2.0.13 的本地 manager 按 workspace_id 缓存对象，实际目录由 basedir/agent_id 派生。同一 Agent 的不同逻辑绑定可能落入同一目录。开发时验证真实路径、工具读写与重开；PER_SESSION 参数本身不能提供宿主文件隔离 |
 | 单机企业试点，有相互隔离的会话 | 优先验证原生 DockerWorkspaceManager + PER_SESSION，为各工作区保存持久挂载 | 新布局按 workspace_id 定位工作目录；升级已有部署时核对旧版按用户/Agent 的目录回退。禁用不必要的宿主挂载，配置独立存储和资源限制。必须以两个会话的真实挂载与可见产物验证隔离 |
 | 多节点部署 | 已有 Kubernetes 时优先验证 K8sWorkspaceManager + PER_SESSION、持久 PVC；已有远端沙箱也可沿用其 manager | 核对每个 ID 的后端资源、卷挂载模式、密钥和回收选项。从另一 API 节点解析同一 ID，证明报告与卸载内容可读。Docker 方案若采用节点本地盘，需明确调度归属和节点丢失后的恢复方案 |
 
@@ -125,8 +125,8 @@ PER_AGENT 适合同一所有者有意共享资料的场景，PER_USER 的共享�
 ```bash
 uv venv --python 3.11
 source .venv/bin/activate
-uv pip install "agentscope==2.0.12"
-uv pip install "agentscope[service,storage-sql,storage-redis]==2.0.12" asyncpg
+uv pip install "agentscope==2.0.13"
+uv pip install "agentscope[service,storage-sql,storage-redis]==2.0.13" asyncpg
 python -c 'from importlib.metadata import version; print(version("agentscope"))'
 ```
 
@@ -144,6 +144,8 @@ python -c 'from importlib.metadata import version; print(version("agentscope"))'
 
 新增一个业务模块的完成条件是：单独安装插件 → 在组合入口注册 → 使用原生 Session 与 UI 触发 → 允许/拒绝和跨 owner 用例通过 → 同一部署中的其他 Agent 可以继续使用原配置。项目代码仅从公开包导入，文中的私有文件链接用于解释行为。[工厂签名][factory] · [异步工厂类型][types-src]
 
+**2.0.13 安全与兼容补充**　组合入口把 `allowed_stdio_commands` 同时用于原生直接注册和项目自定义 from-library 路由，默认空列表禁止新增 stdio MCP。`BoundWorkspaces` 在原生整轮租约内执行卷标记校验，并在每次装配时按 `trusted_mcp_annotations` 重新设置客户端标注信任。上游新增的工作区 text/edit API 在边界和 OpenAPI 中同时关闭，保持工具审批与报告交付契约。普通对话的 `length` 终止标记为部分完成；验收任务仍使用原有有界续跑。该租约不是跨 manager 实例的分布式锁，双副本和真实 K8s 仍是上线实测门槛。
+
 ## 7. 从单实例到多实例的部署计划
 
 1. **开发与功能试点**。本地或内网启动服务、Redis 与示例 UI，使用测试账号与业务测试端点。建立 Agent 和会话，完成首条工具交互。内网试点开始前替换身份依赖；用 allowlist 配置前端来源。
@@ -158,7 +160,7 @@ python -c 'from importlib.metadata import version; print(version("agentscope"))'
 
 | 阶段 | 工作项与交付 | 退出条件 |
 |---|---|---|
-| 第 1 周 · 本地闭环 | 平台装配 2.0.12 服务、LocalWorkspaceManager、可持久化 basedir 和会话记录库；集成工程师接入测试模型与报告工具 | 建会话、读输入、写产物、订阅 SSE、按 token 下载；重建应用后下载摘要相同。记录 session_id、workspace_id、实际目录及耗时 |
+| 第 1 周 · 本地闭环 | 平台装配 2.0.13 服务、LocalWorkspaceManager、可持久化 basedir 和会话记录库；集成工程师接入测试模型与报告工具 | 建会话、读输入、写产物、订阅 SSE、按 token 下载；重建应用后下载摘要相同。记录 session_id、workspace_id、实际目录及耗时 |
 | 第 2 周 · 资源与身份 | 接入企业 SSO；配好工具、MCP、Skill 与上下文卸载；用测试工具验证权限和业务回执 | 两个身份归属正确；插件能在指定作用域增删；长输出可回读；拒绝写入时文件内容不变；批准后下载正确产物 |
 | 第 3 周 · 生产工作区 | SRE 与平台选择生产后端、隔离粒度和卷策略，配置双 API、下载签名、容量告警及备份；演练回收与重挂 | §3.4 的 W1–W6 全部通过。已保留会话可从另一 API 副本继续使用；重挂失败可定位、可恢复；单会话故障不影响其他会话 |
 | 第 4 周 · 试点与移交 | 一个业务组试用；完成容量压测、带文件的升级回滚、旧会话恢复和第二工具接入 | 业务方签收任务与产物；平台/SRE 签收隔离、工作区恢复时长和残留资源清单。以同一组用例验收后续工作区后端 |
@@ -176,66 +178,68 @@ python -c 'from importlib.metadata import version; print(version("agentscope"))'
 | 模型费用与审计 | 触发单回复预算，核对模型 usage；查看 trace、日志及审批证据，核验敏感字段 | 预算按已配置的权重收尾；usage 来源可追踪；外部日志无密钥。若承诺租户月度硬额度，另以现有模型网关的并发用例验收 |
 | 升级与业务质量 | 用脱敏业务样本比较新旧 Agent 配置与插件，恢复一次备份并从旧配置发起新会话 | 旧消息与结果可读，关键任务、权限和工具回执通过；记录失败样例、模型、配置提交和回滚目标 |
 
-**工作区专项验证**　在发布包上运行 36 项工作区相关用例，覆盖本地卸载、与 Agent 的装配、MCP 作用域、Skill、manager 和下载 token，全部通过。此外，在 SQLite + 内存总线 + LocalWorkspaceManager 的本地 HTTP 冒烟中，通过工作区 backend 写入测试报告，按原生接口签发 token 并下载；关闭应用、重新创建 app 与 manager 后，用原会话重新签发并下载。两次 workspace_id 与内容摘要一致。该冒烟验证本地持久化与下载；真实模型参与的整轮工具执行、Docker/K8s 物理隔离及跨节点重挂按 W1–W6 在部署环境验收。
+**2.0.12 历史工作区专项验证（2026-11-23）**　在发布包上运行 36 项工作区相关用例，覆盖本地卸载、与 Agent 的装配、MCP 作用域、Skill、manager 和下载 token，全部通过。此外，在 SQLite + 内存总线 + LocalWorkspaceManager 的本地 HTTP 冒烟中，通过工作区 backend 写入测试报告，按原生接口签发 token 并下载；关闭应用、重新创建 app 与 manager 后，用原会话重新签发并下载。两次 workspace_id 与内容摘要一致。该冒烟验证本地持久化与下载；真实模型参与的整轮工具执行、Docker/K8s 物理隔离及跨节点重挂按 W1–W6 在部署环境验收。
 
-**原生服务基线验证**　在隔离环境用 PyPI 安装了指定版本。用原生工厂、SQLite 记录库与内存总线运行本地 HTTP 冒烟，验证健康检查、创建 Agent/Session、两个 owner 的 Agent 列表隔离，以及应用关闭重建后读取同一会话状态。已核对官方 OpenAPI 的路径和方法，并使用发布包运行对应标签的 9 组上游用例，共 106 项通过，覆盖会话锁、SSE 回放、资源共享、工具确认、回复预算、Cron 和输入队列恢复等能力。相关测试使用内存或模拟 Redis 等测试后端。真实企业 SSO、生产 PostgreSQL/Redis 集群、多节点故障、外部模型质量与业务系统回执属于上述上线验收范围。
+**2.0.12 历史原生服务基线验证（2026-11-23）**　在隔离环境用 PyPI 安装了 2.0.12。用原生工厂、SQLite 记录库与内存总线运行本地 HTTP 冒烟，验证健康检查、创建 Agent/Session、两个 owner 的 Agent 列表隔离，以及应用关闭重建后读取同一会话状态。已核对官方 OpenAPI 的路径和方法，并使用发布包运行对应标签的 9 组上游用例，共 106 项通过，覆盖会话锁、SSE 回放、资源共享、工具确认、回复预算、Cron 和输入队列恢复等能力。相关测试使用内存或模拟 Redis 等测试后端。真实企业 SSO、生产 PostgreSQL/Redis 集群、多节点故障、外部模型质量与业务系统回执属于上述上线验收范围。
+
+**2.0.13 升级验证（2026-12-09）**　锁定环境的全量 Python 回归为 65 项通过、1 项跳过，新增用例覆盖直接与资源库 stdio 白名单、原生租约持有与异常释放、MCP 标注信任、编辑 API 和 OpenAPI 双重关闭、会话索引迁移，以及 length 截断的部分交付和工具副作用阻断。源码环境与独立安装构建 wheel 的环境均完成真实 HTTP 验收，覆盖排队、SSE、工具确认、暂停后重启、下载、消息回执和快照恢复。完整 Playwright 浏览器验收通过连接、会话与审批、管理页面、移动端和下载流程。前端构建通过；真实外部模型、生产 PostgreSQL/Redis 集群和 K8s 跨节点回收仍需按部署环境验收。
 
 ## 10. 交付判断
 
 试点签收依据为§3.4 的工作区验收和第 9 节的运行验收同时通过。交付物包括原生服务装配、企业工具和策略、选定后端的挂载与回收配置，以及一次可复查的“确认 → 写入 → 下载 → 服务重建 → 再次下载”记录。
 
-[index]: https://docs.agentscope.io/zh/versions/2.0.12
-[tag]: https://github.com/agentscope-ai/agentscope/tree/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986
-[pypi]: https://pypi.org/project/agentscope/2.0.12/
+[index]: https://docs.agentscope.io/zh/versions/2.0.13
+[tag]: https://github.com/agentscope-ai/agentscope/tree/2a736ad65c8be91f59717bb6093af0d8f7633a98
+[pypi]: https://pypi.org/project/agentscope/2.0.13/
 [catalog]: https://docs.agentscope.io/_llms/zh/agent-scope.txt
-[openapi]: https://docs.agentscope.io/zh/versions/2.0.12/deploy/openapi.json
-[service]: https://docs.agentscope.io/zh/versions/2.0.12/deploy/agent-service
-[sharing]: https://docs.agentscope.io/zh/versions/2.0.12/deploy/sharing
-[ragservice]: https://docs.agentscope.io/zh/versions/2.0.12/deploy/rag
-[hub]: https://docs.agentscope.io/zh/versions/2.0.12/deploy/hub/overview
-[team]: https://docs.agentscope.io/zh/versions/2.0.12/deploy/agent-team
-[workspace]: https://docs.agentscope.io/zh/versions/2.0.12/deploy/workspace-manager
-[channel]: https://docs.agentscope.io/zh/versions/2.0.12/deploy/channel/routing
-[hitl]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/agent/human-in-the-loop
-[toolcheck]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/permission-system/tool-check
-[middleware]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/middleware
-[events]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/message-and-event
-[config]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/agent/configure-agent
-[models]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/model/overview
-[context]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/context/overview
-[tools]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/tool/overview
-[permission]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/permission-system/overview
-[plan]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/plan
-[pipelines]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/pipeline/overview
-[memory]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/long-term-memory
-[a2a]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/a2a
-[voice]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/realtime/overview
-[console]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/console
-[example]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/examples/agent_service/main.py
-[metadata]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/pyproject.toml
-[factory]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/_app.py#L116
-[identity-src]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/deps.py#L35
-[agent-router]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/_router/_agent.py
-[chat-src]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/_service/_chat.py
-[queue-src]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/_manager/_chat_input_queue.py#L369-L382
-[lifespan]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/_lifespan.py
-[chat-router]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/_router/_chat.py#L410
-[session-router]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/_router/_session.py#L842
-[types-src]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/_types.py#L46-L65
-[sql-src]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/storage/_sql/_storage.py#L115-L151
-[scheduler-src]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/_manager/_scheduler/_scheduler_manager.py
-[channel-worker]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/channel/worker/__init__.py
-[index-worker]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/rag/index_worker/__main__.py
-[budget-src]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/middleware/_budget.py#L66-L89
-[usage-src]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/model/_model_usage.py
-[trace-src]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/middleware/_tracing/_trace.py#L117
-[ws-run]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/workspace/run-workspace#本地
-[ws-overview]: https://docs.agentscope.io/zh/versions/2.0.12/building-blocks/workspace/overview
-[ws-local-manager]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/workspace_manager/_local_workspace_manager.py#L129
-[ws-docker-manager]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/workspace_manager/_docker_workspace_manager.py#L180
-[ws-toolkit]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/_service/_toolkit.py#L311
-[ws-resolve]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/_service/_workspace.py#L275
-[ws-close]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/workspace/_local_workspace.py#L417
-[ws-purge]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/_service/_session.py#L406
-[ws-http]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/app/_router/_workspace.py#L468
-[ws-offload]: https://github.com/agentscope-ai/agentscope/blob/28ab5ef6b1d8969c6ed8a3975c2063478a5c4986/src/agentscope/workspace/_base.py#L1052
+[openapi]: https://docs.agentscope.io/zh/versions/2.0.13/deploy/openapi.json
+[service]: https://docs.agentscope.io/zh/versions/2.0.13/deploy/agent-service
+[sharing]: https://docs.agentscope.io/zh/versions/2.0.13/deploy/sharing
+[ragservice]: https://docs.agentscope.io/zh/versions/2.0.13/deploy/rag
+[hub]: https://docs.agentscope.io/zh/versions/2.0.13/deploy/hub/overview
+[team]: https://docs.agentscope.io/zh/versions/2.0.13/deploy/agent-team
+[workspace]: https://docs.agentscope.io/zh/versions/2.0.13/deploy/workspace-manager
+[channel]: https://docs.agentscope.io/zh/versions/2.0.13/deploy/channel/routing
+[hitl]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/agent/human-in-the-loop
+[toolcheck]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/permission-system/tool-check
+[middleware]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/middleware
+[events]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/message-and-event
+[config]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/agent/configure-agent
+[models]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/model/overview
+[context]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/context/overview
+[tools]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/tool/overview
+[permission]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/permission-system/overview
+[plan]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/plan
+[pipelines]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/pipeline/overview
+[memory]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/long-term-memory
+[a2a]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/a2a
+[voice]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/realtime/overview
+[console]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/console
+[example]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/examples/agent_service/main.py
+[metadata]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/pyproject.toml
+[factory]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/_app.py#L116
+[identity-src]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/deps.py#L35
+[agent-router]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/_router/_agent.py
+[chat-src]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/_service/_chat.py
+[queue-src]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/_manager/_chat_input_queue.py#L369-L382
+[lifespan]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/_lifespan.py
+[chat-router]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/_router/_chat.py#L410
+[session-router]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/_router/_session.py#L842
+[types-src]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/_types.py#L46-L65
+[sql-src]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/storage/_sql/_storage.py#L115-L151
+[scheduler-src]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/_manager/_scheduler/_scheduler_manager.py
+[channel-worker]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/channel/worker/__init__.py
+[index-worker]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/rag/index_worker/__main__.py
+[budget-src]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/middleware/_budget.py#L66-L89
+[usage-src]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/model/_model_usage.py
+[trace-src]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/middleware/_tracing/_trace.py#L117
+[ws-run]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/workspace/run-workspace#本地
+[ws-overview]: https://docs.agentscope.io/zh/versions/2.0.13/building-blocks/workspace/overview
+[ws-local-manager]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/workspace_manager/_local_workspace_manager.py#L129
+[ws-docker-manager]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/workspace_manager/_docker_workspace_manager.py#L180
+[ws-toolkit]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/_service/_toolkit.py#L311
+[ws-resolve]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/_service/_workspace.py#L275
+[ws-close]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/workspace/_local_workspace.py#L417
+[ws-purge]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/_service/_session.py#L406
+[ws-http]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/app/_router/_workspace.py#L468
+[ws-offload]: https://github.com/agentscope-ai/agentscope/blob/2a736ad65c8be91f59717bb6093af0d8f7633a98/src/agentscope/workspace/_base.py#L1052
