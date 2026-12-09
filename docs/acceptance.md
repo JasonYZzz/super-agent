@@ -1,8 +1,18 @@
 # 本地验收记录
 
+以下记录注明各次验收使用的版本与环境。`.runtime/` 中的日志和截图保存在执行机上。复核当前锁定版本时，请从[本地启动](../README.md#在本机运行)与[浏览器回归步骤](../README.md#本地-web-ui)开始，用本次运行输出的目录查找证据。
+
+## AgentScope 2.0.13 本地复核（2026-12-09）
+
+- `uv run --frozen pytest -q -rs` 通过 66 项。真实 PostgreSQL/Redis 副本用例跳过，本机命令路径缺少 `pg_ctl` 和 `initdb`。
+- `super_agent.demo` 在新的临时目录完成 9 个离线检查点，包括待批重启、报告下载和快照恢复。恢复后报告仍为 130 字节，SHA-256 与下表的工单样例一致。
+- `pnpm --dir web_ui build` 完成前端和示例后端构建。Vite 提示部分压缩后的资源超过 500 kB。本次未复跑浏览器交互或集群部署。
+
+## AgentScope 2.0.12 初始验收（2026-11-23）
+
 2026-11-23 在 macOS arm64、Python 3.11 环境执行。应用从锁文件安装 PyPI 的 AgentScope 2.0.12，本地参考源码 HEAD 为官方 v2.0.12（28ab5ef6）。所有模型调用、身份验证、业务调用与工作区测试均可在本机完成。
 
-## 运行证据
+### 运行证据
 
 | 验收项 | 实际观测 |
 |---|---|
@@ -73,7 +83,7 @@
 生产环境的 IdP 配置、业务系统 SLA、模型效果、实际 PostgreSQL/Redis 高可用、容器资源限制与跨节点 PVC 重挂，需要在对应企业环境完成签收。本轮按本地逻辑测试口径交付。
 
 
-复跑本轮选取的原生测试，可在 super-agent 根目录执行下列命令。PYTHONPATH 只加入测试目录，agentscope 模块从项目虚拟环境的发布包导入。
+复现本节的 2.0.12 原生测试时，使用该次验收对应的项目锁文件，并将 AgentScope v2.0.12 源码放在同级的 `../agentscope/`。在 super-agent 根目录执行下列命令。PYTHONPATH 只加入测试目录，agentscope 模块从项目虚拟环境的发布包导入。
 
 ```bash
 PYTHONPATH=../agentscope/tests uv run --frozen python -m unittest \

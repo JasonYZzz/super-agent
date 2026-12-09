@@ -1,73 +1,26 @@
-# React + TypeScript + Vite
+# Super Agent Harness 前端
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+聊天界面使用 React、TypeScript 和 Vite。浏览器直接连接用户在连接页填写的 Python API。开发聊天、审批和工作区功能时，只需启动 Python 服务和 Vite。`web_ui/backend/` 是随上游示例保留的 Express 服务。
 
-Currently, two official plugins are available:
+## 本地开发
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+准备 Node.js 24 和 pnpm，在仓库根目录按[本地启动说明](../../README.md#在本机运行)准备示例数据，并执行终端打印的 API 启动命令。另开终端运行 `./scripts/start_web_ui.sh`。脚本按锁文件安装依赖，在回环地址的 5173 端口启动 Vite。打开页面后填写服务地址 `http://127.0.0.1:8000`。
 
-## React Compiler
+## 代码位置
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+| 目录                                      | 修改场景                                 |
+| ----------------------------------------- | ---------------------------------------- |
+| `src/pages/chat/`、`src/components/chat/` | 聊天布局、消息流、输入框和工具入口       |
+| `src/api/`、`src/hooks/`                  | HTTP 请求、会话状态和数据查询            |
+| `src/i18n/locales/`                       | 在 `zh.json` 和 `en.json` 中维护界面文案 |
+| `src/assets/`、`public/`                  | 随组件导入的图片、静态文件和字体         |
 
-## Expanding the ESLint configuration
+## 构建与验证
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+以下命令从仓库根目录运行，依赖由启动脚本安装。
 
-```js
-export default defineConfig([
-	globalIgnores(['dist']),
-	{
-		files: ['**/*.{ts,tsx}'],
-		extends: [
-			// Other configs...
+- `pnpm --dir web_ui build:frontend` 执行 TypeScript 检查并生成前端构建产物。
+- `pnpm --dir web_ui build` 构建前端和示例后端。
+- `pnpm --dir web_ui format:check` 检查工作区 Prettier 格式并运行前端 ESLint。
 
-			// Remove tseslint.configs.recommended and replace with this
-			tseslint.configs.recommendedTypeChecked,
-			// Alternatively, use this for stricter rules
-			tseslint.configs.strictTypeChecked,
-			// Optionally, add this for stylistic rules
-			tseslint.configs.stylisticTypeChecked,
-
-			// Other configs...
-		],
-		languageOptions: {
-			parserOptions: {
-				project: ['./tsconfig.node.json', './tsconfig.app.json'],
-				tsconfigRootDir: import.meta.dirname,
-			},
-			// other options...
-		},
-	},
-]);
-```
-
-You can also install [eslint-plugin-react-x](https://www.npmjs.com/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://www.npmjs.com/package/eslint-plugin-react-dom) for React-specific lint rules:
-
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x';
-import reactDom from 'eslint-plugin-react-dom';
-
-export default defineConfig([
-	globalIgnores(['dist']),
-	{
-		files: ['**/*.{ts,tsx}'],
-		extends: [
-			// Other configs...
-			// Enable lint rules for React
-			reactX.configs['recommended-typescript'],
-			// Enable lint rules for React DOM
-			reactDom.configs.recommended,
-		],
-		languageOptions: {
-			parserOptions: {
-				project: ['./tsconfig.node.json', './tsconfig.app.json'],
-				tsconfigRootDir: import.meta.dirname,
-			},
-			// other options...
-		},
-	},
-]);
-```
+修改聊天交互后，保持 Vite 运行，按[浏览器回归步骤](../../README.md#本地-web-ui)验证审批、刷新后的历史消息与报告下载。
