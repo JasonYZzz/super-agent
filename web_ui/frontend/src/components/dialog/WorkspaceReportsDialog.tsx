@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import { workspaceApi } from '@/api';
 import { client, getBaseUrl, getUserId } from '@/api/client';
+import { DocumentPreview } from '@/components/dialog/DocumentPreview';
 import { Button } from '@/components/ui/button';
 import {
 	Dialog,
@@ -32,17 +33,21 @@ export function WorkspaceReportsDialog({
 		enabled: open && !!agentId && !!sessionId,
 		staleTime: 0,
 	});
+	async function openFile(name: string, signal?: AbortSignal) {
+		const params = { agent_id: agentId!, session_id: sessionId!, path: root + '/' + name };
+		const { token } = await client.post<{ token: string }>(
+			'/workspace/files/download-token',
+			undefined,
+			params,
+		);
+		return client.stream('/workspace/files', {
+			signal,
+			params: { ...params, token, download: 'true' },
+		});
+	}
 	const download = useMutation({
 		mutationFn: async (name: string) => {
-			const params = { agent_id: agentId!, session_id: sessionId!, path: root + '/' + name };
-			const { token } = await client.post<{ token: string }>(
-				'/workspace/files/download-token',
-				undefined,
-				params,
-			);
-			const response = await client.stream('/workspace/files', {
-				params: { ...params, token, download: 'true' },
-			});
+			const response = await openFile(name);
 			const url = URL.createObjectURL(await response.blob());
 			const link = document.createElement('a');
 			link.href = url;
@@ -78,6 +83,10 @@ export function WorkspaceReportsDialog({
 									{file.name}
 								</span>
 								<span className="text-xs">{file.size_bytes} B</span>
+								<DocumentPreview
+									name={file.name}
+									load={(signal) => openFile(file.name, signal)}
+								/>
 								<Button
 									size="sm"
 									variant="outline"

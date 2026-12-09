@@ -2,6 +2,7 @@ import {
 	Archive,
 	ChevronRight,
 	Download,
+	Ellipsis,
 	FileText,
 	LoaderCircle,
 	TriangleAlert,
@@ -10,9 +11,17 @@ import { useState } from 'react';
 
 import { runApi, runLabel, type Run } from '@/api/runs';
 import { CopyButton } from '@/components/chat/ASMessageBubble';
+import { DocumentPreview } from '@/components/dialog/DocumentPreview';
 import { Markdown } from '@/components/markdown';
 import { Button } from '@/components/ui/button';
+import {
+	DropdownMenu,
+	DropdownMenuTrigger,
+	DropdownMenuContent,
+	DropdownMenuItem,
+} from '@/components/ui/dropdown-menu';
 import { useTranslation } from '@/i18n/useI18n';
+import { canPreview } from '@/lib/document-preview';
 
 const formats: Record<string, string> = {
 	html: 'HTML',
@@ -70,8 +79,8 @@ export function RunDelivery({
 	}
 
 	const text = !answered && result.conclusion && (
-		<div className="group/message flex min-w-0 items-start gap-2">
-			<div className="min-w-0 flex-1 wrap-anywhere">
+		<div className="group/message flex min-w-0 flex-col items-start gap-1">
+			<div className="w-full min-w-0 wrap-anywhere">
 				<Markdown mode="static">{result.conclusion}</Markdown>
 			</div>
 			<CopyButton text={result.conclusion} />
@@ -143,7 +152,9 @@ export function RunDelivery({
 	const hasCaveats = partial || review || notes.length > 0;
 	if (!packaged) {
 		const coverage = result.coverage?.n_analyzed != null && (
-			<p>{t('run.delivery.coverage', { count: result.coverage.n_analyzed.toLocaleString() })}</p>
+			<p>
+				{t('run.delivery.coverage', { count: result.coverage.n_analyzed.toLocaleString() })}
+			</p>
 		);
 		const parts = [text, coverage, hasCaveats && caveats, evidence].filter(Boolean);
 		return parts.length ? (
@@ -156,19 +167,20 @@ export function RunDelivery({
 		) : null;
 	}
 	return (
-		<article className="min-w-0 overflow-hidden rounded-[12px] border border-border bg-card">
-			<header className="grid gap-2.5 px-4 py-4 sm:px-5">
+		<article className="min-w-0 space-y-4 pb-2">
+			<header className="grid gap-3">
 				<div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-					<h3 className="text-lg font-semibold tracking-tight">
+					<h3 className="min-w-0 wrap-anywhere text-lg font-medium tracking-tight">
 						{title || t('run.delivery.title')}
 					</h3>
 					<span
-						className={`rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] ${
+						className={`inline-flex items-center gap-1.5 py-1 text-xs ${
 							result.quality === 'with_warnings' || result.quality === 'partial'
-								? 'bg-semantic-warning/10 text-semantic-warning'
-								: 'bg-surface-strong text-foreground'
+								? 'text-semantic-warning'
+								: 'text-muted-foreground'
 						}`}
 					>
+						<span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
 						{runLabel(run, t)}
 					</span>
 				</div>
@@ -186,86 +198,85 @@ export function RunDelivery({
 				)}
 			</header>
 			{primary && (
-				<div className="border-t">
-					<div className="flex flex-wrap items-center justify-between gap-2 bg-muted/50 px-4 py-3 sm:px-5">
-						<div className="flex min-w-0 flex-1 basis-44 items-center gap-2.5">
-							<FileText
-								aria-hidden="true"
-								className="size-[18px] shrink-0 text-muted-foreground"
-							/>
-							<p className="min-w-0 wrap-anywhere text-sm font-medium">
-								{primary.split('/').at(-1)}
-							</p>
-						</div>
-						<div className="flex flex-wrap items-center gap-2">
-							<Button
-								size="default"
-								disabled={downloading !== null}
-								onClick={() => void download(primary)}
+				<ul className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80 bg-card">
+					{[primary, ...files.filter((path) => path !== primary)].map((path) => {
+						const name = path.split('/').at(-1) || path;
+						const previewable = canPreview(path);
+						const action = t(
+							previewable ? 'documents.previewName' : 'run.delivery.downloadFile',
+							{ name },
+						);
+						const row = (
+							<button
+								type="button"
+								className="flex min-h-12 min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left text-sm outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+								aria-label={action}
+								title={action}
+								disabled={!previewable && downloading !== null}
+								onClick={previewable ? undefined : () => void download(path)}
 							>
-								{downloading === primary ? (
-									<LoaderCircle className="motion-safe:animate-spin" />
-								) : (
-									<Download />
+								<FileText
+									aria-hidden="true"
+									className="size-4 shrink-0 text-muted-foreground"
+								/>
+								<span className="min-w-0 flex-1 wrap-anywhere font-medium">
+									{name}
+								</span>
+								{!previewable && (
+									<Download
+										aria-hidden="true"
+										className="size-3.5 text-muted-foreground"
+									/>
 								)}
-								{downloading === primary
-									? t('run.delivery.downloading')
-									: t('run.delivery.download', {
-											format: fileFormat(primary) || t('run.delivery.file'),
-										})}
-							</Button>
-							<Button
-								size="default"
-								variant="outline"
-								disabled={downloading !== null}
-								onClick={() => void download()}
-							>
-								{downloading === '' ? (
-									<LoaderCircle className="motion-safe:animate-spin" />
-								) : (
-									<Archive />
-								)}
-								{downloading === ''
-									? t('run.delivery.downloading')
-									: t('run.delivery.downloadZip')}
-							</Button>
-						</div>
-					</div>
-					<ul className="divide-y px-4 sm:px-5">
-						{files
-							.filter((path) => path !== primary)
-							.map((path) => (
-								<li key={path}>
-									<Button
-										variant="ghost"
-										className="h-auto min-h-10 w-full justify-start gap-2.5 px-0 text-left hover:bg-muted/50"
-										aria-label={t('run.delivery.downloadFile', {
-											name: path.split('/').at(-1),
-										})}
-										title={path}
-										disabled={downloading !== null}
-										onClick={() => void download(path)}
+							</button>
+						);
+						return (
+							<li className="flex items-stretch" key={path}>
+								{previewable ? (
+									<DocumentPreview
+										name={path}
+										load={(signal) => runApi.file(run.id, path, signal)}
 									>
-										<FileText
-											aria-hidden="true"
-											className="text-muted-foreground"
-										/>
-										<span className="min-w-0 flex-1 whitespace-normal wrap-anywhere py-1">
-											{path.split('/').at(-1)}
-										</span>
-										<span className="text-xs font-normal text-muted-foreground">
-											{fileFormat(path)}
-										</span>
-										{downloading === path ? (
-											<LoaderCircle className="motion-safe:animate-spin" />
-										) : (
-											<Download className="text-muted-foreground" />
-										)}
-									</Button>
-								</li>
-							))}
-					</ul>
-				</div>
+										{row}
+									</DocumentPreview>
+								) : (
+									row
+								)}
+								<DropdownMenu>
+									<DropdownMenuTrigger asChild>
+										<Button
+											variant="ghost"
+											size="icon"
+											className="my-auto mr-1 size-11 text-muted-foreground"
+											disabled={downloading !== null}
+											aria-label={t('run.delivery.fileActions', { name })}
+											title={t('run.delivery.fileActions', { name })}
+										>
+											{downloading === path ||
+											(downloading === '' && path === primary) ? (
+												<LoaderCircle className="motion-safe:animate-spin" />
+											) : (
+												<Ellipsis />
+											)}
+										</Button>
+									</DropdownMenuTrigger>
+									<DropdownMenuContent align="end">
+										<DropdownMenuItem onSelect={() => void download(path)}>
+											<Download />
+											{t('run.delivery.download', {
+												format: fileFormat(path) || t('run.delivery.file'),
+											})}
+										</DropdownMenuItem>
+										<DropdownMenuItem onSelect={() => void download()}>
+											<Archive />
+											{t('run.delivery.downloadZip')}
+										</DropdownMenuItem>
+									</DropdownMenuContent>
+								</DropdownMenu>
+							</li>
+						);
+					})}
+				</ul>
 			)}
 			{error && (
 				<p
@@ -276,7 +287,7 @@ export function RunDelivery({
 				</p>
 			)}
 			{(hasCaveats || hasEvidence) && (
-				<div className="border-t px-4 pt-2 pb-1 sm:px-5">
+				<div className="border-t pt-2">
 					{caveats}
 					{evidence}
 				</div>

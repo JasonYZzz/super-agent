@@ -8,12 +8,25 @@ import {
 	type TextBlock,
 	type ToolCallBlock,
 } from '@agentscope-ai/agentscope/message';
-import { ArrowDownIcon, GitBranch, TriangleAlert } from 'lucide-react';
+import {
+	ArrowDownIcon,
+	ChevronDown,
+	CodeXml,
+	FileText,
+	FolderTree,
+	Blocks,
+	Calendars,
+	GitBranch,
+	LibraryBig,
+	TriangleAlert,
+} from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 import type { GitStatus } from '@/api';
 import type { ChatQueueItem } from '@/api/chat';
 import { credentialValue, terminal, type Run } from '@/api/runs';
+import pocketPelican from '@/assets/images/pocket-pelican.webp';
 import { ASMessageBubble, SteeringMessageBubble } from '@/components/chat/ASMessageBubble.tsx';
 import { AssistantTurn } from '@/components/chat/AssistantTurn';
 import { ClientToolsMenu } from '@/components/chat/ClientToolsMenu';
@@ -28,6 +41,12 @@ import { WorkingDirectoryDialog } from '@/components/dialog/WorkingDirectoryDial
 import { WorkspaceReportsDialog } from '@/components/dialog/WorkspaceReportsDialog';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert.tsx';
 import { Button } from '@/components/ui/button';
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Marker, MarkerContent } from '@/components/ui/marker';
 import {
 	MessageScroller,
@@ -110,6 +129,8 @@ function markerStamp(at: Date, previous: Date, language: string): string {
 }
 
 interface ChatContentProps {
+	modelControl: React.ReactNode;
+	permissionControl: React.ReactNode;
 	workspaceMode: 'chat' | 'workspace';
 	assistantTurns: Run[];
 	onTurnsChanged: () => void;
@@ -241,8 +262,11 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 	git,
 	onRefreshGit,
 	workspaceResources,
+	modelControl,
+	permissionControl,
 }) => {
 	const { t, i18n } = useTranslation();
+	const navigate = useNavigate();
 	const credentialRef = useRef<HTMLInputElement>(null);
 	const { data: capabilities } = useHarnessCapabilities();
 	const { deferredItems, steeringMessages } = useMemo(() => {
@@ -297,6 +321,9 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 	// "view result" action; with the record folded, the end is the answer.
 	const latestRun = timeline.at(-1)?.run;
 	const resultReady = latestRun?.state === 'succeeded' && !!latestRun.result;
+	const finalReason = msgs.at(-1)?.finished_reason as string | undefined;
+	const lengthLimited = finalReason === 'length';
+	const replyLimitReached = lengthLimited || finalReason === ReplyFinishedReason.EXCEED_MAX_ITERS;
 
 	// A spinner that appears and vanishes inside a couple of frames reads
 	// as a flicker, not as feedback — so hold it back until the load has
@@ -345,13 +372,30 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 		await onClientExternalToolResult(pending.toolCall, result, pending.replyId);
 	};
 
+	async function sendSuggestedTask(text: string) {
+		const now = new Date().toISOString();
+		try {
+			await onSend([
+				{
+					id: crypto.randomUUID(),
+					type: 'text',
+					text,
+					created_at: now,
+					finished_at: now,
+				},
+			]);
+		} catch {
+			// The send handler reports the failure and leaves the action available.
+		}
+	}
+
 	// On an empty session the prompt and the input centre together, so every box
 	// down to the message list shrinks to its content instead of filling.
 	return (
 		<div
 			className={cn(
 				'flex flex-col h-full w-full items-center gap-6 px-4 pb-5 sm:px-6 sm:pb-6',
-				isEmpty && 'justify-center',
+				isEmpty && 'overflow-y-auto justify-center-safe gap-4 py-6 sm:gap-5',
 				className,
 			)}
 		>
@@ -372,47 +416,21 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 					{showSpinner ? <Spinner className="size-5 text-muted-foreground" /> : null}
 				</div>
 			) : isEmpty ? (
-				<div className="chat-empty flex w-full flex-col items-center gap-6 px-4 text-center">
-					<div className="space-y-2">
-						<h1 className="text-[32px] font-normal leading-[1.2] tracking-[-0.02em] text-foreground sm:text-[36px]">
-							{t('chat.greeting')}
-						</h1>
-						<p className="text-base leading-normal text-muted-foreground">
-							{t('chat.emptySubtitle')}
-						</p>
-					</div>
-					<div className="grid w-full max-w-xl gap-2 sm:grid-cols-3">
-						{[
-							t('chat.exampleTask1'),
-							t('chat.exampleTask2'),
-							t('chat.exampleTask3'),
-						].map((task) => (
-							<button
-								key={task}
-								type="button"
-								className="min-h-24 rounded-[12px] border border-border bg-card px-5 py-4 text-left text-sm leading-normal text-foreground transition-colors hover:border-input hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-								onClick={() => {
-									void onSend([
-										{
-											id: crypto.randomUUID(),
-											type: 'text',
-											text: task,
-											created_at: new Date().toISOString(),
-											finished_at: new Date().toISOString(),
-										} as TextBlock,
-									]);
-								}}
-							>
-								{task}
-							</button>
-						))}
-					</div>
+				<div className="chat-empty flex shrink-0 items-center justify-center gap-3 sm:gap-4">
+					<img
+						src={pocketPelican}
+						alt=""
+						width={48}
+						height={48}
+						className="size-10 rounded-[14px] sm:size-12"
+					/>
+					<h1 className="chat-greeting">{t('chat.greeting')}</h1>
 				</div>
 			) : (
 				<MessageScrollerProvider autoScroll={true} defaultScrollPosition={'end'}>
 					<MessageScroller className="chat-stream">
 						<MessageScrollerViewport>
-							<MessageScrollerContent>
+							<MessageScrollerContent className="gap-8 pt-5 pb-8">
 								{timeline.map(({ message, run }, index) => {
 									if (run) {
 										const replies = msgs.filter(
@@ -486,7 +504,9 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 																	</p>
 																	<ASMessageBubble
 																		message={{ ...m, content }}
-																		onUserConfirm={onUserConfirm}
+																		onUserConfirm={
+																			onUserConfirm
+																		}
 																	/>
 																</div>
 															) : (
@@ -546,8 +566,7 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 									r.message_ids.includes(msgs.at(-1)?.id ?? ''),
 								) &&
 									msgs.length > 0 &&
-									msgs[msgs.length - 1].finished_reason ===
-										ReplyFinishedReason.EXCEED_MAX_ITERS &&
+									replyLimitReached &&
 									phase === 'idle' && (
 										<Alert
 											variant={'default'}
@@ -555,33 +574,27 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 										>
 											<TriangleAlert />
 											<AlertTitle>
-												{t('chat.maxItersExceeded.title')}
+												{t(
+													lengthLimited
+														? 'chat.lengthExceeded.title'
+														: 'chat.maxItersExceeded.title',
+												)}
 											</AlertTitle>
 											<AlertDescription>
-												{t('chat.maxItersExceeded.description')}
+												{t(
+													lengthLimited
+														? 'chat.lengthExceeded.description'
+														: 'chat.maxItersExceeded.description',
+												)}
 											</AlertDescription>
 											<AlertAction>
 												<Button
 													size={'xs'}
-													onClick={() => {
-														void Promise.resolve(
-															onSend([
-																{
-																	id: crypto.randomUUID(),
-																	type: 'text',
-																	text: t(
-																		'chat.maxItersExceeded.continue',
-																	),
-																	created_at:
-																		new Date().toISOString(),
-																	finished_at:
-																		new Date().toISOString(),
-																} as TextBlock,
-															]),
-														).catch(() => {
-															// The send handler reports the failure.
-														});
-													}}
+													onClick={() =>
+														void sendSuggestedTask(
+															t('chat.maxItersExceeded.continue'),
+														)
+													}
 												>
 													{t('chat.maxItersExceeded.continue')}
 												</Button>
@@ -591,7 +604,7 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 							</MessageScrollerContent>
 						</MessageScrollerViewport>
 						<MessageScrollerButton
-							className="rounded-md"
+							className="rounded-full"
 							size={resultReady ? 'sm' : 'icon-sm'}
 						>
 							{resultReady ? (
@@ -685,6 +698,8 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 
 				    */}
 					<TextInput
+						modelControl={modelControl}
+						permissionControl={permissionControl}
 						key={JSON.stringify([agentId, sessionId])}
 						className="min-w-full max-w-full w-full"
 						onOpenTools={
@@ -794,6 +809,61 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 							);
 						}}
 					/>
+				</div>
+			)}
+			{isEmpty && !loading && (
+				<div className="flex w-full shrink-0 flex-wrap items-center justify-center gap-x-2 gap-y-2">
+					{[
+						{ icon: CodeXml, label: t('chat.startApi'), task: t('chat.exampleTask1') },
+						{
+							icon: FolderTree,
+							label: t('chat.startCode'),
+							task: t('chat.exampleTask2'),
+						},
+						{
+							icon: FileText,
+							label: t('chat.startReport'),
+							task: t('chat.exampleTask3'),
+						},
+					].map(({ icon: Icon, label, task }) => (
+						<button
+							key={label}
+							type="button"
+							title={task}
+							className="chat-shortcut"
+							disabled={disabled}
+							onClick={() => void sendSuggestedTask(task)}
+						>
+							<Icon aria-hidden="true" />
+							{label}
+						</button>
+					))}
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild>
+							<button type="button" className="chat-shortcut border-transparent!">
+								{t('chat.workspaceTools')} <ChevronDown aria-hidden="true" />
+							</button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent align="end">
+							{[
+								{ icon: Blocks, to: '/mcp', label: t('chat.capabilityMcp') },
+								{
+									icon: LibraryBig,
+									to: '/knowledge',
+									label: t('chat.capabilityKnowledge'),
+								},
+								{
+									icon: Calendars,
+									to: '/schedule',
+									label: t('chat.capabilitySchedule'),
+								},
+							].map(({ icon: Icon, to, label }) => (
+								<DropdownMenuItem key={to} onSelect={() => navigate(to)}>
+									<Icon aria-hidden="true" /> {label}
+								</DropdownMenuItem>
+							))}
+						</DropdownMenuContent>
+					</DropdownMenu>
 				</div>
 			)}
 		</div>

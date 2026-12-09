@@ -129,6 +129,15 @@ export const runApi = {
 			text,
 			remote_consent: consent,
 		}),
+	file: (id: string, path: string, signal: AbortSignal) =>
+		client.stream('/runs/' + id + '/files', { params: { path }, silent: true, signal }),
+	skillDocument: (id: string, name: string, signal: AbortSignal) =>
+		client.stream('/runs/' + id + '/skills/' + encodeURIComponent(name), {
+			silent: true,
+			signal,
+		}),
+	attachment: (id: string, index: number, signal: AbortSignal) =>
+		client.stream('/runs/' + id + '/attachments/' + index, { silent: true, signal }),
 	async download(id: string, path?: string) {
 		const response = await client.stream('/runs/' + id + (path ? '/files' : '/archive'), {
 			params: path ? { path } : undefined,

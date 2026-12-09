@@ -97,7 +97,6 @@ def main():
                     page.get_by_role("button", name="新会话").click()
                 new_sid = created.value.json()["session_id"]
                 page.wait_for_url("**/" + new_sid)
-                page.get_by_role("button", name="显示高级设置").click()
                 page.get_by_role("button", name="默认", exact=True).click()
                 options = page.get_by_role("menuitem").all_text_contents()
                 assert options == ["默认", "接受编辑", "只读探索", "全部允许", "后台执行"], options
@@ -130,7 +129,7 @@ def main():
                     created_at = created_at.replace(tzinfo=UTC)
                 expected = created_at.astimezone(ZoneInfo("Asia/Shanghai")).strftime("%H:%M")
                 row = page.locator('[data-slot="sidebar-menu-item"]').filter(
-                    has=page.get_by_text(view["config"]["name"], exact=True)
+                    has=page.get_by_text("未命名会话", exact=True)
                 )
                 assert expected in row.inner_text()
                 row.hover()
@@ -178,7 +177,16 @@ def main():
                 page.reload()
                 result = page.get_by_text("本地验收结果：", exact=False).first
                 result.wait_for()
-                receipt = json.loads(result.inner_text().split("本地验收结果：", 1)[1])
+                history = api.get(
+                    f"/sessions/{ids['session_id']}/messages", params=ids
+                ).raise_for_status().json()["messages"]
+                receipt_text = next(
+                    block["text"]
+                    for message in history
+                    for block in message["content"]
+                    if block["type"] == "text" and block["text"].startswith("本地验收结果：")
+                )
+                receipt = json.loads(receipt_text.split("本地验收结果：", 1)[1])
                 open_composer_tools(page)
                 page.get_by_role("button", name="工作区报告").click()
                 dialog = page.get_by_role("dialog")
@@ -378,7 +386,7 @@ def main():
                 answer_turn.locator("summary").filter(has_text="执行记录").wait_for()
                 done_stage = answer_turn.locator('[data-timeline-stage="done"]').first
                 done_stage.wait_for()
-                assert done_stage.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(192, 133, 50)"
+                assert done_stage.evaluate("el => getComputedStyle(el).color") == "rgb(31, 138, 101)"
                 page.screenshot(path=directory / "answer.png")
                 # The same built-in agent can use the native queue and its approval flow.
                 page.get_by_role("button", name="显示高级设置").click()

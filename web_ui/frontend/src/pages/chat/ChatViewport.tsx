@@ -855,9 +855,9 @@ export function ChatViewport({
 	// to "default" while the new session view is still on the wire.
 	useEffect(() => {
 		if (!view) return;
-		const mode = (view.session.state?.permission_context as Record<string, unknown>)
-			?.mode as string;
-		setSelectedPermissionMode(mode ?? 'default');
+		const context = view.session.state?.permission_context as PermissionContext | undefined;
+		setSelectedPermissionMode(context?.mode ?? 'default');
+		if (context) setPermissionContext(context);
 	}, [sessionId, view]);
 
 	/**
@@ -967,10 +967,8 @@ export function ChatViewport({
 		}
 	};
 
-	const handlePermissionModeChange = async (mode: string) => {
-		await patchConfig({ permission_mode: mode as PermissionMode }, () =>
-			setSelectedPermissionMode(mode),
-		);
+	const handlePermissionModeChange = async (mode: PermissionMode) => {
+		await patchConfig({ permission_mode: mode }, () => setSelectedPermissionMode(mode));
 	};
 
 	return (
@@ -983,7 +981,7 @@ export function ChatViewport({
 					>
 						<div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-x-hidden">
 							<div className="flex flex-col gap-2">
-								<div className="flex min-h-16 flex-row items-center gap-x-2 justify-between border-b border-border px-3 sm:px-5">
+								<div className="flex min-h-14 flex-row items-center gap-x-2 justify-between border-b border-border/60 px-3 sm:px-5">
 									<div
 										className={
 											panelsInSheet
@@ -1015,15 +1013,6 @@ export function ChatViewport({
 										)}
 									</div>
 									<div className="flex shrink-0 items-center gap-1">
-										<LlmSelect
-											id="tour-llm-select"
-											variant="ghost"
-											className="max-w-28 text-muted-foreground hover:text-foreground sm:max-w-64 lg:max-w-full"
-											value={selectedModel}
-											onChange={handleLlmChange}
-											onAddCredential={() => setCredentialOpen(true)}
-											disabled={configPending || voiceBusy}
-										/>
 										<Button
 											variant="ghost"
 											size="icon-sm"
@@ -1089,21 +1078,7 @@ export function ChatViewport({
 											onASRChange={handleASRChange}
 											disabled={configPending || voiceBusy}
 										/>
-										<PermissionModeSelect
-											id="tour-permission-mode"
-											variant={'ghost'}
-											className="text-muted-foreground hover:text-foreground"
-											allowedModes={
-												capabilities.data?.session_permission_modes
-											}
-											value={selectedPermissionMode}
-											disabled={
-												!sessionId ||
-												configPending ||
-												capabilities.data === undefined
-											}
-											onChange={handlePermissionModeChange}
-										/>
+
 										<DropdownMenu>
 											<DropdownMenuTrigger asChild>
 												<Button
@@ -1211,6 +1186,44 @@ export function ChatViewport({
 							)}
 							<div className="flex flex-1 justify-center min-h-0 overflow-hidden relative [--chat-content-w:48rem]">
 								<ChatContent
+									modelControl={
+										<LlmSelect
+											id="tour-llm-select"
+											side="top"
+											variant="ghost"
+											className="min-w-0 max-w-36 rounded-full bg-muted/60 px-2 text-xs hover:bg-muted sm:max-w-52"
+											value={selectedModel}
+											onChange={handleLlmChange}
+											onAddCredential={() => setCredentialOpen(true)}
+											disabled={
+												!view ||
+												configPending ||
+												voiceBusy ||
+												phase !== 'idle' ||
+												!!view.is_running
+											}
+										/>
+									}
+									permissionControl={
+										<PermissionModeSelect
+											id="tour-permission-mode"
+											side="top"
+											live={capabilities.data?.live_permission_mode}
+											variant="ghost"
+											className="text-muted-foreground hover:text-foreground max-sm:[&_span.truncate]:sr-only max-sm:[&_svg:last-child]:hidden"
+											allowedModes={
+												capabilities.data?.session_permission_modes
+											}
+											value={selectedPermissionMode}
+											disabled={
+												!view ||
+												voiceBusy ||
+												configPending ||
+												capabilities.data === undefined
+											}
+											onChange={handlePermissionModeChange}
+										/>
+									}
 									className={'max-w-[var(--chat-content-w)] w-full'}
 									workspaceMode={workspaceMode}
 									msgs={msgs}

@@ -342,7 +342,16 @@ const ChatPageInner = () => {
 						<SidebarGroupContent className="flex min-h-0 flex-1 flex-col">
 							<SidebarGroup>
 								<SidebarMenu className="mb-2">
-									<Button id="tour-create-session" onClick={handleCreateSession}>
+									{/* Outlined rather than a solid orange block: a full-width
+									    fill made the lowest-value action in the rail the most
+									    saturated thing on screen, out-shouting the actual primary
+									    CTA (send). Orange now marks intent, not weight. */}
+									<Button
+										id="tour-create-session"
+										variant="outline"
+										className="border-primary/35 text-primary hover:border-primary/60 hover:bg-primary/8 hover:text-primary"
+										onClick={handleCreateSession}
+									>
 										<Plus />
 										{t('chat.newSession')}
 									</Button>

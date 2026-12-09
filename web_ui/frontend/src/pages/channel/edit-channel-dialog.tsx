@@ -68,13 +68,13 @@ export function EditChannelDialog({ channel, open, onOpenChange, onUpdated }: Pr
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="max-h-[90dvh] w-[calc(100vw-2rem)] max-w-[560px] overflow-y-auto">
+			<DialogContent className="flex max-h-[90dvh] flex-col w-[calc(100vw-2rem)] max-w-[560px] overflow-y-auto">
 				<DialogHeader>
 					<DialogTitle>{t('channel.edit.title')}</DialogTitle>
 					<DialogDescription>{t('channel.edit.description')}</DialogDescription>
 				</DialogHeader>
 
-				<div className="no-scrollbar -mx-4 max-h-[75vh] overflow-y-auto px-4 pt-1">
+				<div className="-mx-2 min-h-0 overflow-y-auto overscroll-contain px-2 pt-1">
 					<ChannelForm
 						mode="edit"
 						value={form}

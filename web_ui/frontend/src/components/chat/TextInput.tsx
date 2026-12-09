@@ -3,6 +3,7 @@ import {
 	AudioLines,
 	ArrowUp,
 	Blocks,
+	BookText,
 	FileText,
 	FolderOpen,
 	Mic,
@@ -31,6 +32,7 @@ import { toast } from 'sonner';
 import { ComposerPicker } from './ComposerPicker';
 import { Button } from '../ui/button';
 import { Kbd } from '../ui/kbd';
+import { DocumentPreview } from '@/components/dialog/DocumentPreview';
 import {
 	Attachment,
 	AttachmentAction,
@@ -56,12 +58,15 @@ import { useRealtimeAudioRecorder } from '@/hooks/useRealtimeAudioRecorder';
 import { useTranslation } from '@/i18n/useI18n.ts';
 import type { RealtimeASRConfig } from '@/lib/browserRealtimeASRTransport';
 import type { RealtimeConnectionState } from '@/lib/browserWebRTCTransport';
+import { canPreview } from '@/lib/document-preview';
 import { cn } from '@/lib/utils';
 
 /**
  * Represents a file that has been selected and processed (or is being processed).
  */
 interface ProcessedFile {
+	id: string;
+	file: File;
 	/** Original file name for display */
 	name: string;
 	/** Processing status */
@@ -71,6 +76,8 @@ interface ProcessedFile {
 }
 
 interface TextInputProps {
+	modelControl?: React.ReactNode;
+	permissionControl?: React.ReactNode;
 	redirectCredential?: (value: string) => boolean;
 	onSend: (blocks: ContentBlock[]) => Promise<void> | void;
 	placeholder?: string;
@@ -186,6 +193,8 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 			realtimeASRConfig = null,
 			asrDisabled = false,
 			asrResetKey = '',
+			modelControl,
+			permissionControl,
 			headerSlot,
 			onOpenTools,
 			resources,
@@ -513,6 +522,8 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 			selected.forEach((file) => {
 				// Insert a placeholder in processing state
 				const placeholder: ProcessedFile = {
+					id: crypto.randomUUID(),
+					file,
 					name: file.name,
 					status: 'processing',
 					block: null,
@@ -555,7 +566,7 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 						{headerSlot?.(null)}
 						<div
 							id="tour-chat-input"
-							className="flex w-full flex-col rounded-[12px] border border-input bg-card px-3 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/15"
+							className="flex w-full flex-col rounded-[20px] border border-input/80 bg-card px-2 pt-1 transition-colors focus-within:border-muted-foreground/70 sm:px-3 sm:pt-2"
 							data-tour="chat-input"
 							onDragOver={(event) => {
 								if (event.dataTransfer.types.includes('Files'))
@@ -575,10 +586,36 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 											title={ref.value}
 											className="flex max-w-full items-center gap-1 rounded-full bg-muted pl-2 pr-0.5 text-xs"
 										>
-											<span className="shrink-0 text-muted-foreground">
-												{t('composer.' + ref.kind)}
-											</span>
-											<span className="truncate">{ref.label}</span>
+											{ref.kind === 'skill' ? (
+												<DocumentPreview
+													name="SKILL.md"
+													title={ref.label}
+													load={async () =>
+														new Blob([
+															resources?.skills.find(
+																(s) => s.name === ref.value,
+															)?.markdown || t('skill.noReadme'),
+														])
+													}
+												>
+													<button
+														type="button"
+														className="flex min-w-0 items-center gap-1 py-1 hover:underline"
+													>
+														<BookText className="size-3.5 shrink-0" />
+														<span className="truncate">
+															{ref.label}
+														</span>
+													</button>
+												</DocumentPreview>
+											) : (
+												<>
+													<span className="text-muted-foreground">
+														{t('composer.' + ref.kind)}
+													</span>
+													<span className="truncate">{ref.label}</span>
+												</>
+											)}
 											<Button
 												type="button"
 												variant="ghost"
@@ -615,7 +652,7 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 										}
 
 										return (
-											<Attachment>
+											<Attachment key={file.id}>
 												<AttachmentMedia
 													variant={isImage ? 'image' : 'icon'}
 												>
@@ -628,7 +665,23 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 													)}
 												</AttachmentMedia>
 												<AttachmentContent>
-													<AttachmentTitle>{file.name}</AttachmentTitle>
+													<AttachmentTitle>
+														{canPreview(file.name) ? (
+															<DocumentPreview
+																name={file.name}
+																load={async () => file.file}
+															>
+																<button
+																	type="button"
+																	className="truncate hover:underline"
+																>
+																	{file.name}
+																</button>
+															</DocumentPreview>
+														) : (
+															file.name
+														)}
+													</AttachmentTitle>
 													<AttachmentDescription>
 														{file.status === 'processing'
 															? t('common.uploading')
@@ -753,7 +806,7 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 
 								{/* Collapsed-height box centring the buttons, so a single line still
 						    reads as centred while the row bottom-aligns them. */}
-								<div className="flex items-center justify-between gap-2 pb-1">
+								<div className="flex flex-wrap items-center gap-1 pb-1">
 									<DropdownMenu>
 										<DropdownMenuTrigger asChild>
 											<Button
@@ -801,7 +854,9 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 											)}
 										</DropdownMenuContent>
 									</DropdownMenu>
-									<div className="flex items-center gap-1">
+									{permissionControl}
+									<div className="ml-auto flex min-w-0 max-w-full items-center gap-0.5">
+										{modelControl}
 										{/* Speech-to-text recording */}
 										<Tooltip>
 											<TooltipTrigger asChild>
@@ -817,7 +872,7 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 														onClick={speechRecorder.toggle}
 														disabled={speechInputDisabled}
 														className={cn(
-															'relative shrink-0 rounded-md transition-colors',
+															'relative shrink-0 rounded-full transition-colors',
 															speechRecorder.state === 'recording' &&
 																'bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive',
 														)}
@@ -876,7 +931,7 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 														disabled={actionButton.disabled}
 														size="icon-lg"
 														className={cn(
-															'relative shrink-0 rounded-md transition-colors',
+															'relative shrink-0 rounded-full transition-colors',
 															voiceState === 'active' &&
 																'before:absolute before:inset-[-4px] before:rounded-lg before:border before:border-primary/30 before:animate-pulse',
 														)}

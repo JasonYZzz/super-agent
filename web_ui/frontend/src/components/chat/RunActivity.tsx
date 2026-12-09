@@ -1,9 +1,15 @@
+import type { ContentBlock } from '@agentscope-ai/agentscope/message';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ChevronRight, CircleAlert, Clock3, LoaderCircle, Square } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { assistantScope, budgetShare, runApi, runLabel, terminal, type Run } from '@/api/runs';
-import { TimelineStage } from '@/components/chat/TimelineStage';
+import {
+	stageForToolName,
+	stageOrder,
+	type TimelineStageKind,
+} from '@/components/chat/timeline-stage';
+import { TimelineDot, TimelineStage } from '@/components/chat/TimelineStage';
 import { useTranslation } from '@/i18n/useI18n';
 
 const waitingReasons = [
@@ -29,11 +35,14 @@ export function RunActivity({
 	actions,
 	error,
 	dialogue,
+	activityBlocks = [],
 }: {
 	run: Run;
 	actions?: ReactNode;
 	error?: string;
 	dialogue?: ReactNode;
+	/** Raw blocks already on screen, used to summarise the run without a fetch. */
+	activityBlocks?: ContentBlock[];
 }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
@@ -98,6 +107,22 @@ export function RunActivity({
 		run.detail !== heading &&
 		state !== 'waiting_job' &&
 		!(state === 'waiting_user' && ['consent', 'credential'].includes(reason ?? ''));
+
+	// What the run actually did, counted from the blocks already rendered
+	// below. This is the scannable answer to "how far along is it" without
+	// opening the record, and needs no request of its own.
+	const stageCounts = useMemo(() => {
+		const counts = new Map<TimelineStageKind, number>();
+		for (const block of activityBlocks) {
+			if (block.type !== 'tool_call') continue;
+			const stage = stageForToolName(block.name);
+			counts.set(stage, (counts.get(stage) ?? 0) + 1);
+		}
+		return stageOrder
+			.filter((stage) => counts.has(stage))
+			.map((stage) => [stage, counts.get(stage) as number] as const);
+	}, [activityBlocks]);
+
 	return (
 		<div className="min-w-0 text-sm">
 			{result ? null : (
@@ -182,13 +207,25 @@ export function RunActivity({
 				open={open}
 				onToggle={(event) => setOpen(event.currentTarget.open)}
 			>
-				<summary className="flex min-h-8 cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 px-0 py-1.5 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+				<summary className="flex min-h-8 cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 px-0 py-[var(--density-row-py)] text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
 					<ChevronRight
 						aria-hidden="true"
 						className="size-3.5 shrink-0 motion-safe:transition-transform group-open/activity:rotate-90"
 					/>
 					<TimelineStage stage={state === 'succeeded' ? 'done' : 'thinking'} />
 					<span className="font-medium">{t('run.record')}</span>
+					{/* Stage breakdown: colour-coded counts of what the run did, so
+					    the collapsed row answers "how far along" at a glance
+					    instead of only after expanding. */}
+					{stageCounts.length > 0 && (
+						<span className="flex items-center gap-x-2">
+							{stageCounts.map(([stage, count]) => (
+								<TimelineStage key={stage} stage={stage} className="gap-1">
+									<span className="font-mono tabular-nums">{count}</span>
+								</TimelineStage>
+							))}
+						</span>
+					)}
 					{progress?.rows != null && (
 						<span title={t('run.precheckTooltip')}>
 							{t('run.precheck', { count: progress.rows.toLocaleString() })}
@@ -233,12 +270,22 @@ export function RunActivity({
 							<p className="text-muted-foreground">{t('run.empty')}</p>
 						)}
 						{history.data && history.data.length > 0 && (
-							<ol className="ml-1.5 space-y-3 border-l pl-4">
+							<ol
+								className="ml-1.5 space-y-[var(--density-row-gap)] border-l pl-4"
+								aria-label={t('run.record')}
+							>
 								{history.data.map((event) => (
 									<li
 										key={event.seq}
-										className="relative flex flex-wrap items-baseline gap-x-3 gap-y-0.5 before:absolute before:top-1.5 before:-left-[19.5px] before:size-1.5 before:rounded-full before:bg-border"
+										className="relative flex flex-wrap items-baseline gap-x-3 gap-y-0.5"
 									>
+										{/* A real node rather than a `before:` pseudo-element, so
+										    the rail carries the stage colour and a long run
+										    reads as a coloured thread instead of grey ticks. */}
+										<TimelineDot
+											stage={eventStage(event.state)}
+											className="absolute top-1.5 -left-[19.5px]"
+										/>
 										<time
 											className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground"
 											dateTime={new Date(event.created * 1000).toISOString()}

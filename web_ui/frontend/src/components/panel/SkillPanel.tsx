@@ -1,22 +1,16 @@
-import { FileX, PlusCircle, Search, SearchX, Trash } from 'lucide-react';
+import { BookText, Eye, FileX, PlusCircle, Search, SearchX, Trash } from 'lucide-react';
 import { useState } from 'react';
 
 import type { Skill } from '@/api';
 import type { UploadOptions } from '@/api/workspace';
 import { AddSkillDialog } from '@/components/dialog/AddSkillDialog.tsx';
 import { DeleteDialog } from '@/components/dialog/DeleteDialog.tsx';
+import { DocumentPreview } from '@/components/dialog/DocumentPreview';
 import { PanelEmpty } from '@/components/panel/PanelEmpty';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar.tsx';
 import { Button } from '@/components/ui/button';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
-import {
-	Item,
-	ItemActions,
-	ItemContent,
-	ItemDescription,
-	ItemMedia,
-	ItemTitle,
-} from '@/components/ui/item';
+import { Item, ItemActions } from '@/components/ui/item';
 import { useSkills } from '@/hooks/useSkills.ts';
 import { useTranslation } from '@/i18n/useI18n.ts';
 
@@ -116,31 +110,40 @@ export function SkillPanel({
 						const installed = byName.get(skill.name);
 						return (
 							<Item key={skill.name} variant="outline" className="group/skill">
-								<ItemMedia>
-									<Avatar className="rounded-md">
-										<AvatarImage
-											src={installed?.icon_url ?? undefined}
-											alt={skill.name}
-											loading="lazy"
-										/>
-										<AvatarFallback className="rounded-md">
-											{skill.name.slice(0, 1).toUpperCase()}
-										</AvatarFallback>
-									</Avatar>
-								</ItemMedia>
-								<ItemContent>
-									<ItemTitle>
-										<span className="truncate font-medium">{skill.name}</span>
-										{installed?.author && (
-											<span className="text-xs text-muted-foreground">
-												@{installed.author}
+								<DocumentPreview
+									name="SKILL.md"
+									title={skill.name}
+									load={async () =>
+										new Blob([skill.markdown || t('skill.noReadme')])
+									}
+								>
+									<button
+										type="button"
+										className="flex min-w-0 flex-1 items-center gap-3 text-left hover:underline"
+										aria-label={t('documents.previewName', {
+											name: skill.name,
+										})}
+									>
+										<Avatar className="rounded-md">
+											<AvatarImage
+												src={installed?.icon_url ?? undefined}
+												alt=""
+											/>
+											<AvatarFallback className="rounded-md text-domain-skill">
+												<BookText className="size-4" />
+											</AvatarFallback>
+										</Avatar>
+										<span className="min-w-0 flex-1">
+											<span className="block truncate font-medium">
+												{skill.name}
 											</span>
-										)}
-									</ItemTitle>
-									<ItemDescription className="line-clamp-2">
-										{skill.description}
-									</ItemDescription>
-								</ItemContent>
+											<span className="line-clamp-2 text-xs text-muted-foreground">
+												{skill.description}
+											</span>
+										</span>
+										<Eye className="size-4 shrink-0 text-muted-foreground" />
+									</button>
+								</DocumentPreview>
 								<ItemActions>
 									{/* Only on hover: deleting is rare, and a
 									    button on every row competes with the

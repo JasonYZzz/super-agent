@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 import { credentialLabel } from '@/utils/common';
 
 interface Props extends Omit<React.ComponentPropsWithoutRef<typeof Button>, 'onChange' | 'value'> {
+	side?: 'top' | 'bottom';
 	value?: ChatModelConfig | null;
 	/**
 	 * Called when the user selects a model, or — when `allowClear` is true —
@@ -46,6 +47,7 @@ export function LlmSelect({
 	placeholder,
 	allowClear = false,
 	clearLabel,
+	side = 'bottom',
 	className,
 	...props
 }: Props) {
@@ -93,7 +95,11 @@ export function LlmSelect({
 					<ChevronDown className="size-3.5 text-muted-foreground" />
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" className="min-w-48 max-h-72 overflow-y-auto">
+			<DropdownMenuContent
+				side={side}
+				align="start"
+				className="min-w-48 max-h-72 overflow-y-auto"
+			>
 				{!loading && !hasOptions ? (
 					<div className="px-2 py-3 text-center text-sm text-muted-foreground">
 						<p className="font-medium">{t('llm-select.empty.title')}</p>

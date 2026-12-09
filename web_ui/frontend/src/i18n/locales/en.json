@@ -54,6 +54,13 @@
 		"pickFile": "Choose SKILL.md or ZIP",
 		"invalidServer": "{{name}} must specify either a URL or a command."
 	},
+	"documents": {
+		"expand": "Expand preview",
+		"restore": "Restore width",
+		"previewName": "Preview {{name}}",
+		"loadFailed": "Could not open this document.",
+		"empty": "This document is empty."
+	},
 	"reports": {
 		"title": "Workspace reports",
 		"description": "Reports published in this session are available for download.",
@@ -280,6 +287,7 @@
 		"playAudio": "Play audio",
 		"pauseAudio": "Pause audio",
 		"running": "Generating…",
+		"usageDetails": "Usage details",
 		"usage": "{{input}} in · {{output}} out",
 		"hintSource": {
 			"tool_output": "Tool Output",
@@ -396,6 +404,7 @@
 			"coverage": "Analyzed {{count}} papers",
 			"downloading": "Downloading…",
 			"download": "Download {{format}}",
+			"fileActions": "More actions for {{name}}",
 			"downloadZip": "Download ZIP",
 			"downloadFile": "Download {{name}}",
 			"downloadFailed": "“{{name}}” failed to download. Please retry.",
@@ -427,6 +436,10 @@
 		"newSession": "New Session",
 		"greeting": "Where should we start?",
 		"emptySubtitle": "Describe a task and I will complete it and deliver the result.",
+		"startApi": "Document an API",
+		"startCode": "Explore code",
+		"startReport": "Summarize work",
+		"workspaceTools": "Workspace tools",
 		"exampleTask1": "Draft an API reference for this project",
 		"exampleTask2": "Analyze the codebase structure",
 		"exampleTask3": "Write a work summary report",
@@ -440,6 +453,10 @@
 			"title": "Reached the iteration limit",
 			"description": "Send a new message to keep going, or continue the current task.",
 			"continue": "Continue"
+		},
+		"lengthExceeded": {
+			"title": "Reply stopped at the output limit",
+			"description": "This content may be incomplete, and tool calls were stopped by truncation protection. Send a new message or continue."
 		},
 		"agent": {
 			"selectPlaceholder": "Select an agent",
@@ -456,7 +473,14 @@
 			"today": "Today",
 			"earlier": "Earlier",
 			"unnamed": "Untitled session"
-		}
+		},
+		"emptyCapabilities": "Start from a capability",
+		"capabilityMcp": "Connect MCP tools",
+		"capabilityMcpDesc": "Wire up external services the agent can call",
+		"capabilityKnowledge": "Build a knowledge base",
+		"capabilityKnowledgeDesc": "Upload documents so answers are grounded",
+		"capabilitySchedule": "Create a scheduled task",
+		"capabilityScheduleDesc": "Have the agent run and deliver on a plan"
 	},
 	"dialog-agent-create": {
 		"title": "Create agent",
@@ -787,6 +811,7 @@
 		"pickModelFirst": "Pick a model first"
 	},
 	"permission-mode": {
+		"liveHint": "Applies at the next tool permission check. Pending approvals still need a decision.",
 		"placeholder": "Select permission mode",
 		"trigger-tooltip": "Permission Mode",
 		"label": "Permission Mode",
@@ -900,7 +925,9 @@
 		"errorNotAgentScope": "Reached the address, but it is not an AgentScope service — check the URL, or upgrade a backend too old to expose a health endpoint.",
 		"errorUnauthorized": "The server rejected this username. Enter a valid one.",
 		"errorNotReady": "The server is reachable but not ready. These subsystems failed to start:",
-		"hint": "This is a frontend-only application, and all data are served from the Server URL above. The username is used solely for server-side authentication."
+		"hint": "This is a frontend-only application, and all data are served from the Server URL above. The username is used solely for server-side authentication.",
+		"tagline": "Hand a task to the agent — it calls tools and delivers results.",
+		"capabilities": "Tool calling · Knowledge retrieval · Scheduled runs · Voice"
 	},
 	"tour": {
 		"trigger": "Take a tour",
@@ -1266,5 +1293,9 @@
 		"saving": "Saving...",
 		"save": "Save",
 		"cancel": "Cancel"
+	},
+	"nav": {
+		"groupWork": "Work",
+		"groupCapabilities": "Tools"
 	}
 }

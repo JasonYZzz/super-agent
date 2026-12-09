@@ -54,6 +54,13 @@
 		"pickFile": "选择 SKILL.md 或 ZIP",
 		"invalidServer": "{{name}} 需要配置 url 或 command。"
 	},
+	"documents": {
+		"expand": "展开预览",
+		"restore": "恢复宽度",
+		"previewName": "预览 {{name}}",
+		"loadFailed": "文档打开失败，请关闭后重试。",
+		"empty": "文档内容为空。"
+	},
 	"reports": {
 		"title": "工作区报告",
 		"description": "这里可以下载当前会话已发布的报告。",
@@ -280,6 +287,7 @@
 		"playAudio": "播放音频",
 		"pauseAudio": "暂停音频",
 		"running": "正在生成…",
+		"usageDetails": "查看用量",
 		"usage": "{{input}} 输入 · {{output}} 输出",
 		"hintSource": {
 			"tool_output": "工具输出",
@@ -396,6 +404,7 @@
 			"coverage": "实际分析文献 {{count}} 篇",
 			"downloading": "正在下载…",
 			"download": "下载 {{format}}",
+			"fileActions": "{{name}} 的更多操作",
 			"downloadZip": "下载 ZIP",
 			"downloadFile": "下载 {{name}}",
 			"downloadFailed": "「{{name}}」下载失败，请重试。",
@@ -427,6 +436,10 @@
 		"newSession": "新会话",
 		"greeting": "我们从哪儿开始？",
 		"emptySubtitle": "输入一个任务，我会帮你完成并交付结果。",
+		"startApi": "整理 API 文档",
+		"startCode": "分析代码",
+		"startReport": "写工作总结",
+		"workspaceTools": "工作区工具",
 		"exampleTask1": "整理一份项目 API 接口文档",
 		"exampleTask2": "分析当前目录的代码结构",
 		"exampleTask3": "生成一份工作总结报告",
@@ -440,6 +453,10 @@
 			"title": "已达到最大迭代次数",
 			"description": "输入新消息可继续对话，或点击继续以完成当前任务。",
 			"continue": "继续"
+		},
+		"lengthExceeded": {
+			"title": "输出因长度限制而未完整结束",
+			"description": "当前内容可能不完整，工具调用已因截断保护而停止。可输入新消息或点击继续。"
 		},
 		"agent": {
 			"selectPlaceholder": "选择智能体",
@@ -456,7 +473,14 @@
 			"today": "今天",
 			"earlier": "更早",
 			"unnamed": "未命名会话"
-		}
+		},
+		"emptyCapabilities": "可以从这些能力开始",
+		"capabilityMcp": "接入 MCP 工具",
+		"capabilityMcpDesc": "连接外部服务，扩展智能体可调用的工具",
+		"capabilityKnowledge": "建立知识库",
+		"capabilityKnowledgeDesc": "上传文档，让回答有据可依",
+		"capabilitySchedule": "创建定时任务",
+		"capabilityScheduleDesc": "让智能体按计划自动执行并交付"
 	},
 	"dialog-agent-create": {
 		"title": "创建智能体",
@@ -787,6 +811,7 @@
 		"pickModelFirst": "请先选择 Embedding 模型"
 	},
 	"permission-mode": {
+		"liveHint": "从下一次工具权限检查起生效。待审批的操作仍需单独处理。",
 		"placeholder": "选择权限模式",
 		"trigger-tooltip": "权限模式",
 		"label": "权限模式",
@@ -900,7 +925,9 @@
 		"errorNotAgentScope": "地址可以访问，但它不是 AgentScope 服务。请检查地址，或升级尚未提供健康检查接口的旧版本后端。",
 		"errorUnauthorized": "服务器拒绝了该用户名，请填写有效的用户名。",
 		"errorNotReady": "服务器可以连接，但尚未就绪。以下子系统启动失败：",
-		"hint": "此应用仅提供前端服务，所有数据均来自填写的服务器地址，用户名仅用于服务端鉴权。"
+		"hint": "此应用仅提供前端服务，所有数据均来自填写的服务器地址，用户名仅用于服务端鉴权。",
+		"tagline": "把任务交给智能体，它会调用工具并交付结果。",
+		"capabilities": "工具调用 · 知识库检索 · 定时任务 · 语音交互"
 	},
 	"tour": {
 		"trigger": "新手引导",
@@ -1266,5 +1293,9 @@
 		"saving": "保存中...",
 		"save": "保存",
 		"cancel": "取消"
+	},
+	"nav": {
+		"groupWork": "工作",
+		"groupCapabilities": "能力"
 	}
 }

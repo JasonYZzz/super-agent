@@ -8,6 +8,7 @@ interface HarnessCapabilities {
 	core_runs?: boolean;
 	managed_report?: boolean;
 	session_permission_modes: PermissionMode[];
+	live_permission_mode?: boolean;
 	workspace_exports: boolean;
 	agentic_memory?: boolean;
 	library_import?: boolean;

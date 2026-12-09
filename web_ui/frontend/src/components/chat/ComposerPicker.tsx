@@ -1,4 +1,4 @@
-import { Blocks, File, Folder, FolderOpen, Monitor, Wrench } from 'lucide-react';
+import { BookText, File, Folder, FolderOpen, Monitor, Wrench } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 
 import type { useComposerReferences } from '@/hooks/useComposerReferences';
@@ -9,7 +9,7 @@ const ICONS = {
 	browse: FolderOpen,
 	folder: Folder,
 	file: File,
-	skill: Blocks,
+	skill: BookText,
 	plugin: Wrench,
 	mcp: Wrench,
 	client: Monitor,

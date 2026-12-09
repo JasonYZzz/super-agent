@@ -53,9 +53,9 @@ export const sessionApi = {
 	/**
 	 * Update a session's configuration.
 	 *
-	 * Returns 409 while a chat run holds the session — the agent
-	 * snapshots its configuration at run start, so the change could not
-	 * apply to the reply in flight. Pass `silent` for automatic writes
+	 * The harness accepts permission-only changes during a running reply.
+	 * Other config changes can return 409 while the run holds the session.
+	 * Pass `silent` for automatic writes
 	 * the user did not initiate, where a toast would be noise.
 	 */
 	update: (

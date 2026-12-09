@@ -1,5 +1,5 @@
 import type { ContentBlock } from '@agentscope-ai/agentscope/message';
-import { FileText, KeyRound, Paperclip, ShieldCheck } from 'lucide-react';
+import { BookText, KeyRound, Paperclip, ShieldCheck } from 'lucide-react';
 import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { useLocation } from 'react-router-dom';
 
@@ -7,11 +7,13 @@ import { credentialValue, runApi, terminal, type Run } from '@/api/runs';
 import { ASBlock } from '@/components/chat/ASMessageBubble';
 import { RunActivity } from '@/components/chat/RunActivity';
 import { RunDelivery } from '@/components/chat/RunDelivery';
+import { DocumentPreview } from '@/components/dialog/DocumentPreview';
 import { Markdown } from '@/components/markdown';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n/useI18n';
+import { canPreview } from '@/lib/document-preview';
 
 const skillKeys: Record<string, string> = {
 	'research-landscape-report': 'run.skills.landscapeReport',
@@ -72,6 +74,7 @@ export function AssistantTurn({
 		[...Object.keys(run.skill_versions ?? {}), ...explicitSkills]
 			.map((name) => (skillKeys[name] ? t(skillKeys[name]) : ''))
 			.find(Boolean) ?? '';
+	const shownSkills = [...new Set([...explicitSkills, ...Object.keys(run.skill_versions ?? {})])];
 	const goal = explicitSkills.length
 		? goalLines
 				.filter((line) => !skillReference.test(line))
@@ -262,22 +265,51 @@ export function AssistantTurn({
 			<Bubble align="end" variant="muted" className="max-w-[92%] sm:max-w-[80%]">
 				<BubbleContent className="grid gap-2 px-4 py-3">
 					{goal && <p className="whitespace-pre-wrap wrap-anywhere">{goal}</p>}
-					{(explicitSkills.length > 0 || run.attachments.length > 0) && (
+					{(shownSkills.length > 0 || run.attachments.length > 0) && (
 						<ul
 							className={`grid gap-1.5 text-xs text-muted-foreground ${goal ? 'border-t pt-2' : ''}`}
 						>
-							{[...new Set(explicitSkills)].map((name) => (
-								<li key={name} className="flex min-w-0 items-center gap-2">
-									<FileText aria-hidden="true" className="size-3.5 shrink-0" />
-									<span className="wrap-anywhere">
-										{skillKeys[name] ? t(skillKeys[name]) : name}
-									</span>
+							{shownSkills.map((name) => (
+								<li key={name}>
+									<DocumentPreview
+										name="SKILL.md"
+										title={name}
+										load={(signal) =>
+											run.skill_versions?.[name]
+												? runApi.skillDocument(run.id, name, signal)
+												: Promise.resolve(new Blob([t('skill.noReadme')]))
+										}
+									>
+										<button
+											type="button"
+											className="flex items-center gap-2 text-left hover:underline"
+										>
+											<BookText className="size-3.5 shrink-0" />
+											{skillKeys[name] ? t(skillKeys[name]) : name}
+										</button>
+									</DocumentPreview>
 								</li>
 							))}
 							{run.attachments.map((name, index) => (
 								<li key={index} className="flex min-w-0 items-center gap-2">
-									<Paperclip aria-hidden="true" className="size-3.5 shrink-0" />
-									<span className="wrap-anywhere">{name}</span>
+									<Paperclip className="size-3.5 shrink-0" />
+									{canPreview(name) ? (
+										<DocumentPreview
+											name={name}
+											load={(signal) =>
+												runApi.attachment(run.id, index, signal)
+											}
+										>
+											<button
+												type="button"
+												className="text-left wrap-anywhere hover:underline"
+											>
+												{name}
+											</button>
+										</DocumentPreview>
+									) : (
+										name
+									)}
 								</li>
 							))}
 						</ul>
@@ -289,6 +321,7 @@ export function AssistantTurn({
 				run={run}
 				actions={actions}
 				error={error}
+				activityBlocks={activityBlocks}
 				dialogue={
 					hasActivity ? (
 						<>

@@ -1,10 +1,11 @@
-import { Blocks, Check, Download, Plug, Trash2, TriangleAlert } from 'lucide-react';
+import { BookText, Eye, Blocks, Check, Download, Plug, Trash2, TriangleAlert } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import type { HubInfo, SkillCard, SkillView } from '@/api';
 import { hubApi, skillApi } from '@/api';
 import { ApiError } from '@/api/client';
+import { DocumentPreview } from '@/components/dialog/DocumentPreview';
 import { ResourceDetailDrawer } from '@/components/drawer/ResourceDetailDrawer.tsx';
 import { LibraryImport } from '@/components/hub/LibraryImport';
 import { LoadMore } from '@/components/hub/LoadMore.tsx';
@@ -72,7 +73,13 @@ function CardItem({ card, installed, installing, now, onInstall, onOpen }: CardI
 				// description to a 2.4:1 contrast ratio.
 				installed ? 'bg-muted/60' : '',
 			)}
-			onClick={onOpen}
+			onClick={(event) => {
+				if (
+					event.currentTarget.contains(event.target as Node) &&
+					!(event.target as Element).closest('button')
+				)
+					onOpen();
+			}}
 		>
 			<ItemMedia className={cn('translate-y-0', installed && 'opacity-55')}>
 				<Avatar className="rounded-md">
@@ -82,7 +89,7 @@ function CardItem({ card, installed, installing, now, onInstall, onOpen }: CardI
 						loading="lazy"
 					/>
 					<AvatarFallback className="rounded-md" style={avatarTint(card.name)}>
-						{(card.display_name || card.name).slice(0, 1).toUpperCase()}
+						<BookText className="size-4" />
 					</AvatarFallback>
 				</Avatar>
 			</ItemMedia>
@@ -120,6 +127,25 @@ function CardItem({ card, installed, installing, now, onInstall, onOpen }: CardI
 			</ItemContent>
 
 			<ItemActions className="items-center gap-3 self-center">
+				<DocumentPreview
+					name="SKILL.md"
+					title={card.display_name || card.name}
+					load={async () =>
+						new Blob([
+							(await hubApi.skill.getCard(card.hub_id, card.id)).markdown ||
+								t('skill.noReadme'),
+						])
+					}
+				>
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-sm"
+						aria-label={t('documents.previewName', { name: card.name })}
+					>
+						<Eye />
+					</Button>
+				</DocumentPreview>
 				<span className="font-mono text-[10px] text-text-data whitespace-nowrap">
 					{/* updated_at is in seconds, as is formatTime. */}
 					{card.updated_at
@@ -380,7 +406,13 @@ function MinePanel({ onImported, skills, loading, onRemove }: MinePanelProps) {
 						<Item
 							key={skill.id}
 							className="cursor-pointer hover:bg-accent/50"
-							onClick={() => drawer.open(skill)}
+							onClick={(event) => {
+								if (
+									event.currentTarget.contains(event.target as Node) &&
+									!(event.target as Element).closest('button')
+								)
+									drawer.open(skill);
+							}}
 						>
 							<ItemMedia>
 								<Avatar className="rounded-md">
@@ -393,9 +425,7 @@ function MinePanel({ onImported, skills, loading, onRemove }: MinePanelProps) {
 										className="rounded-md"
 										style={avatarTint(skill.name)}
 									>
-										{(skill.display_name || skill.name)
-											.slice(0, 1)
-											.toUpperCase()}
+										<BookText className="size-4" />
 									</AvatarFallback>
 								</Avatar>
 							</ItemMedia>
@@ -423,6 +453,27 @@ function MinePanel({ onImported, skills, loading, onRemove }: MinePanelProps) {
 							</ItemContent>
 
 							<ItemActions>
+								<DocumentPreview
+									name="SKILL.md"
+									title={skill.display_name || skill.name}
+									load={async () =>
+										new Blob([
+											(await skillApi.get(skill.id)).markdown ||
+												t('skill.noReadme'),
+										])
+									}
+								>
+									<Button
+										type="button"
+										variant="ghost"
+										size="icon-sm"
+										aria-label={t('documents.previewName', {
+											name: skill.name,
+										})}
+									>
+										<Eye />
+									</Button>
+								</DocumentPreview>
 								{skill.version && (
 									<span className="text-xs text-muted-foreground whitespace-nowrap">
 										{skill.version}

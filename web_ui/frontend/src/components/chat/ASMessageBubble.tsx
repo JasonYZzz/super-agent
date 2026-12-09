@@ -589,13 +589,19 @@ function ASMessageBubbleComponent({ message }: MessageBubbleProps) {
 								{t('messageBubble.running')} · {elapsedText}
 							</span>
 						) : hasUsage ? (
-							<span className="text-muted-foreground">
-								{elapsedText} ·{' '}
-								{t('messageBubble.usage', {
-									input: message.usage?.input_tokens ?? 0,
-									output: message.usage?.output_tokens ?? 0,
-								})}
-							</span>
+							<details className="group/usage text-muted-foreground">
+								<summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+									{elapsedText}
+									<span className="sr-only">{t('messageBubble.usageDetails')}</span>
+									<ChevronRight aria-hidden="true" className="size-3 group-open/usage:rotate-90" />
+								</summary>
+								<p className="mt-1 tabular-nums">
+									{t('messageBubble.usage', {
+										input: message.usage?.input_tokens ?? 0,
+										output: message.usage?.output_tokens ?? 0,
+									})}
+								</p>
+							</details>
 						) : null}
 						{audioBlocks.map((block) => (
 							<AudioInlineControl key={block.id} block={block} />

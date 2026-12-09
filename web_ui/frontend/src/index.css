@@ -106,20 +106,89 @@ svg.lucide {
 	--tab-shadow: none;
 	--semantic-success: #1f8a65;
 	--semantic-warning: #b45309;
-	--rail: #26251e;
-	--rail-foreground: #cfcdc4;
+	--semantic-info: #1d4ed8;
+	--rail: #f1f0eb;
+	--rail-foreground: #56554f;
+
+	/* Elevation stays flat on cards by design (Operational Calm). Only
+	   floating layers get a shadow, so a popover reads as above the page
+	   rather than as another bordered rectangle on it. */
+	--elevation-popover: 0 6px 20px -6px rgb(46 40 30 / 16%);
+	--elevation-modal: 0 20px 72px -20px rgb(46 40 30 / 24%);
+
+	/* Execution-timeline stage palette — the pastel set DESIGN-cursor.md
+	   defines. The pastel itself is the dot/icon fill; `-ink` is the
+	   text-safe darkening of the same hue, because #dfa88f on white is
+	   only 2.1:1 and would fail contrast at 12px labels. */
+	--timeline-thinking: #dfa88f;
+	--timeline-read: #9fbbe0;
+	--timeline-grep: #9fc9a2;
+	--timeline-edit: #c0a8dd;
+	--timeline-done: #c08532;
+	--timeline-system: #cfcdc4;
+	--timeline-tool: #cfcdc4;
+	--timeline-thinking-ink: #9a4f2a;
+	--timeline-read-ink: #2f5f9e;
+	--timeline-grep-ink: #2f6b3f;
+	--timeline-edit-ink: #6a42a8;
+	--timeline-done-ink: #855512;
+	--timeline-system-ink: #5a5852;
+	--timeline-tool-ink: #5a5852;
+
+	/* Product-line identity colours. Each capability domain owns one hue so
+	   the rail builds spatial memory ("MCP is blue"), the way MiniMax gives
+	   each model line its own colour. `-bright` is the dark-rail-safe
+	   variant; the base value is tuned for light surfaces. Never used on
+	   buttons or body text — identity only. */
+	--domain-mcp: #1456f0;
+	--domain-skill: #9333ea;
+	--domain-knowledge: #0284c7;
+	--domain-memory: #d6409f;
+	--domain-team: #15803d;
+	--domain-voice: #f54e00;
+	--domain-schedule: #b45309;
+	--domain-channel: #5f5f5f;
+	--domain-mcp-bright: #3b82f6;
+	--domain-skill-bright: #a855f7;
+	--domain-knowledge-bright: #3daeff;
+	--domain-memory-bright: #ea5ec1;
+	--domain-team-bright: #1ba673;
+	--domain-voice-bright: #ff5530;
+	--domain-schedule-bright: #d97706;
+	--domain-channel-bright: #9a9a9a;
+
+	/* Motion: one curve, two durations. Anything longer reads as lag on a
+	   dense operations surface. */
+	--motion-fast: 150ms;
+	--motion-base: 200ms;
+	--ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+	/* Density. `comfortable` is the default; `compact` tightens the
+	   highest-volume surfaces (timeline rows, tool rows) so a long run
+	   fits more steps per screen. */
+	--density-row-py: 0.375rem;
+	--density-row-gap: 0.75rem;
+	--density-text: 0.875rem;
 }
 
 @theme inline {
-	--font-heading: 'Inter', system-ui, 'Helvetica Neue', Helvetica, Arial, sans-serif;
-	--font-sans: 'Inter', system-ui, 'Helvetica Neue', Helvetica, Arial, sans-serif;
-	--font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+	/* Inter ships latin/latin-ext only, so CJK falls through to the system
+	   face. Naming the CJK faces explicitly keeps that fallback deliberate
+	   and identical across platforms instead of letting each OS pick. */
+	--font-heading:
+		'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC', 'Microsoft YaHei',
+		system-ui, 'Helvetica Neue', Helvetica, Arial, sans-serif;
+	--font-sans:
+		'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC', 'Microsoft YaHei',
+		system-ui, 'Helvetica Neue', Helvetica, Arial, sans-serif;
+	--font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
 	--color-canvas: var(--bg);
 	--color-rail: var(--rail);
 	--color-rail-foreground: var(--rail-foreground);
 	--color-primary-active: var(--primary-active);
 	--color-semantic-success: var(--semantic-success);
 	--color-semantic-warning: var(--semantic-warning);
+	--color-semantic-info: var(--semantic-info);
 	--spacing-menu-item: 12px;
 	--color-text-secondary: var(--text-secondary);
 	--color-text-tertiary: var(--text-tertiary);
@@ -158,15 +227,53 @@ svg.lucide {
 	--color-card: var(--card);
 	--color-foreground: var(--foreground);
 	--color-background: var(--background);
+
+	--color-timeline-thinking: var(--timeline-thinking);
+	--color-timeline-read: var(--timeline-read);
+	--color-timeline-grep: var(--timeline-grep);
+	--color-timeline-edit: var(--timeline-edit);
+	--color-timeline-done: var(--timeline-done);
+	--color-timeline-system: var(--timeline-system);
+	--color-timeline-tool: var(--timeline-tool);
+	--color-timeline-thinking-ink: var(--timeline-thinking-ink);
+	--color-timeline-read-ink: var(--timeline-read-ink);
+	--color-timeline-grep-ink: var(--timeline-grep-ink);
+	--color-timeline-edit-ink: var(--timeline-edit-ink);
+	--color-timeline-done-ink: var(--timeline-done-ink);
+	--color-timeline-system-ink: var(--timeline-system-ink);
+	--color-timeline-tool-ink: var(--timeline-tool-ink);
+
+	--color-domain-mcp: var(--domain-mcp);
+	--color-domain-skill: var(--domain-skill);
+	--color-domain-knowledge: var(--domain-knowledge);
+	--color-domain-memory: var(--domain-memory);
+	--color-domain-team: var(--domain-team);
+	--color-domain-voice: var(--domain-voice);
+	--color-domain-schedule: var(--domain-schedule);
+	--color-domain-channel: var(--domain-channel);
+	--color-domain-mcp-bright: var(--domain-mcp-bright);
+	--color-domain-skill-bright: var(--domain-skill-bright);
+	--color-domain-knowledge-bright: var(--domain-knowledge-bright);
+	--color-domain-memory-bright: var(--domain-memory-bright);
+	--color-domain-team-bright: var(--domain-team-bright);
+	--color-domain-voice-bright: var(--domain-voice-bright);
+	--color-domain-schedule-bright: var(--domain-schedule-bright);
+	--color-domain-channel-bright: var(--domain-channel-bright);
+
+	/* A real progression. 2xl and 3xl used to both collapse onto 16px, so
+	   there was no step between "card" and "feature panel" — every large
+	   surface read as the same size. */
 	--radius-sm: 6px;
 	--radius-md: 8px;
 	--radius-lg: 12px;
 	--radius-xl: 16px;
-	--radius-2xl: 16px;
-	--radius-3xl: 16px;
+	--radius-2xl: 20px;
+	--radius-3xl: 24px;
 	--radius-4xl: 9999px;
 	--shadow-panel: none;
 	--shadow-tab: none;
+	--shadow-popover: var(--elevation-popover);
+	--shadow-modal: var(--elevation-modal);
 }
 
 .dark {
@@ -210,6 +317,34 @@ svg.lucide {
 	--code-bg: #26251e;
 	--semantic-success: #55b891;
 	--semantic-warning: #fbbf24;
+	--semantic-info: #60a5fa;
+	--rail: #26251e;
+	--rail-foreground: #cfcdc4;
+
+	/* Dark surfaces need a stronger shadow to separate a layer from the
+	   page, since there is no light/dark value gap to do it for us. */
+	--elevation-popover: rgba(0, 0, 0, 0.4) 0px 4px 6px 0px;
+	--elevation-modal: rgba(0, 0, 0, 0.5) 0px 12px 16px -4px;
+
+	/* On a dark canvas the pastel itself is text-safe (8.2:1), so `-ink`
+	   collapses onto the pastel rather than darkening further. */
+	--timeline-thinking-ink: #dfa88f;
+	--timeline-read-ink: #9fbbe0;
+	--timeline-grep-ink: #9fc9a2;
+	--timeline-edit-ink: #c0a8dd;
+	--timeline-done-ink: #c08532;
+	--timeline-system-ink: #cfcdc4;
+	--timeline-tool-ink: #cfcdc4;
+
+	/* Identity hues flip to their bright variants on dark surfaces. */
+	--domain-mcp: #3b82f6;
+	--domain-skill: #a855f7;
+	--domain-knowledge: #3daeff;
+	--domain-memory: #ea5ec1;
+	--domain-team: #1ba673;
+	--domain-voice: #ff5530;
+	--domain-schedule: #d97706;
+	--domain-channel: #9a9a9a;
 }
 
 @layer base {
@@ -280,6 +415,30 @@ svg.lucide {
 		text-wrap: balance;
 	}
 
+	/* Inter's 400 is optically heavier than a CJK face's 400 — PingFang and
+	   Noto at regular read thin and slightly blurry next to it, and the
+	   negative tracking pulls CJK glyphs tighter than the face wants.
+	   Medium weight plus zero tracking restores parity with the Latin
+	   display sizes. The live rule is the unlayered one below. */
+
+
+	/* One curve, two durations, for every interactive surface. Without
+	   this, state changes on buttons/inputs snapped while everything else
+	   in the app eased. */
+	:where(button, a, input, textarea, select, [role='button'], summary) {
+		transition-timing-function: var(--ease-out);
+		transition-duration: var(--motion-fast);
+	}
+
+	/* Density tiers. Compact is for long runs: it tightens only the
+	   highest-volume surfaces rather than scaling the whole UI, so
+	   controls keep their comfortable hit targets. */
+	[data-density='compact'] {
+		--density-row-py: 0.125rem;
+		--density-row-gap: 0.5rem;
+		--density-text: 0.8125rem;
+	}
+
 	:where(p, li) {
 		text-wrap: pretty;
 	}
@@ -300,6 +459,38 @@ svg.lucide {
 		letter-spacing: 0;
 	}
 
+	.chat-greeting {
+		font-family: Georgia, "Songti SC", "Noto Serif CJK SC", SimSun, serif;
+		font-size: clamp(1.7rem, 3.2vw, 2.6rem);
+		font-weight: 500;
+		line-height: 1.25;
+		letter-spacing: -0.035em;
+		text-wrap: balance;
+	}
+
+	.chat-shortcut {
+		@apply inline-flex min-h-9 items-center gap-2 rounded-full border border-border px-3.5 text-[13px] text-muted-foreground transition-colors hover:bg-card hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50;
+	}
+
+	.chat-shortcut svg {
+		width: 15px;
+		height: 15px;
+		stroke-width: 1.6;
+	}
+
+	.chat-stream .cn-markdown {
+		line-height: 1.8;
+	}
+
+	.chat-stream .cn-markdown :where(p + p, p + ul, p + ol) {
+		margin-block-start: 0.85em;
+	}
+
+	.chat-stream [data-variant='muted'] > [data-slot='bubble-content'] {
+		border-radius: 1.125rem;
+		padding: 0.65rem 1rem;
+	}
+
 	.chat-empty,
 	.chat-stream {
 		animation: chat-arrive 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -317,13 +508,50 @@ svg.lucide {
 	}
 }
 
+/*
+ * CJK display typography.
+ *
+ * Deliberately unlayered. The title components (CardTitle, DialogTitle, …)
+ * are divs carrying `font-normal` and `tracking-[-0.0125em]` utilities, and
+ * in Tailwind v4 a `@layer utilities` rule beats anything in `@layer base`
+ * regardless of specificity — so a base-layer override here silently does
+ * nothing. Unlayered CSS wins over every layer, which is what makes this
+ * actually apply.
+ */
+html:lang(zh)
+	:where(
+		h1,
+		h2,
+		h3,
+		[data-slot='card-title'],
+		[data-slot='dialog-title'],
+		[data-slot='drawer-title'],
+		[data-slot='sheet-title'],
+		[data-slot='empty-title'],
+		[data-slot='alert-title']
+	) {
+	font-weight: 500;
+	letter-spacing: 0;
+}
+
 @media (max-width: 640px) {
+	.app-rail {
+		--sidebar-width-icon: 3.25rem;
+	}
+	.app-rail :is([data-sidebar='group'], [data-sidebar='footer'], [data-sidebar='header']) {
+		padding-inline: 0.25rem;
+	}
+	.app-rail [data-sidebar='header'] {
+		align-items: center;
+	}
+
 	:root {
 		--sidebar-width: 18rem;
 	}
 }
 
 @media (pointer: coarse) {
+	.chat-shortcut,
 	[data-slot='button'],
 	[data-slot='sidebar-menu-button'],
 	[data-slot='dropdown-menu-item'],
@@ -352,3 +580,24 @@ svg.lucide {
 		transition-duration: 0.01ms !important;
 	}
 }
+
+/* The document and conversation each own their scrolling surface. */
+:root { --document-drawer-width: clamp(30rem, 44vw, 58rem); }
+.document-drawer { width: min(100%, 44rem); }
+.document-drawer[data-document-drawer='expanded'] { width: 100%; }
+@media (min-width: 1200px) {
+	.document-drawer[data-document-drawer='split'] { width: var(--document-drawer-width); }
+	body:has([data-document-drawer='split'][data-state='open']) .app-shell {
+		margin-inline-end: var(--document-drawer-width);
+	}
+}
+.document-reader > :is(.cn-markdown, pre, p) {
+	max-width: 68ch;
+	margin-inline: auto;
+}
+.document-reader .cn-markdown { font-size: 0.975rem; line-height: 1.8; }
+.document-reader .cn-markdown :is(h1, h2) {
+	font-family: Georgia, 'Songti SC', 'Noto Serif CJK SC', serif;
+	line-height: 1.35;
+}
+.document-reader:has(> iframe) { padding: 0; overflow: hidden; }

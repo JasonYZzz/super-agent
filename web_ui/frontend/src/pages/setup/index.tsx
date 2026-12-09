@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { healthApi } from '@/api';
 import { ApiError, TIMEOUT_STATUS } from '@/api/client.ts';
 import type { HealthResponse } from '@/api/types.ts';
-import AgentScope from '@/assets/images/agentscope_mono.svg?react';
+import pocketPelican from '@/assets/images/pocket-pelican.webp';
 import { Alert, AlertDescription } from '@/components/ui/alert.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import {
@@ -100,12 +100,20 @@ export const SetupPage = ({ onComplete, className }: Props) => {
 		<div className="flex min-h-full items-center justify-center bg-canvas px-5 py-10 sm:px-8">
 			<div className={cn('flex w-full max-w-[420px] flex-col', className)}>
 				<div className="mb-8 flex flex-col items-center text-center">
-					<div className="mb-5 flex size-14 items-center justify-center rounded-md bg-primary text-primary-foreground">
-						<AgentScope className="size-7" />
-					</div>
+					<img src={pocketPelican} alt="" width={56} height={56} className="mb-5 size-14 rounded-lg" />
 					<div className="text-[36px] font-normal leading-[1.2] tracking-[-0.02em] text-foreground">
 						Super Agent
 					</div>
+					{/* The first screen used to be a bare form, which read as a
+					    generic admin login. One line of positioning plus the
+					    capability list tells a new user what they are about to
+					    unlock without adding a marketing hero to a tool. */}
+					<p className="mt-3 max-w-[380px] text-base leading-relaxed text-balance text-muted-foreground">
+						{t('setup.tagline')}
+					</p>
+					<p className="mt-2 text-xs leading-relaxed text-text-tertiary">
+						{t('setup.capabilities')}
+					</p>
 				</div>
 				<Card className="gap-6">
 					<CardHeader>

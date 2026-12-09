@@ -22,4 +22,21 @@ i18n.use(LanguageDetector)
 		},
 	});
 
+/**
+ * Keep `<html lang>` in step with the active language.
+ *
+ * Without this the attribute stayed at its initial "en" while the UI showed
+ * Chinese, which broke two things at once: the `:lang(zh)` CJK typography
+ * rules never matched, and assistive technology announced Chinese text with
+ * an English voice. `i18next-browser-languagedetector` does not touch the
+ * attribute, so this has to be wired by hand.
+ */
+function syncDocumentLang(language: string) {
+	// Strip a region suffix so `zh-CN` still matches `:lang(zh)`.
+	document.documentElement.lang = language.split('-')[0];
+}
+
+syncDocumentLang(i18n.language || 'en');
+i18n.on('languageChanged', syncDocumentLang);
+
 export default i18n;
