@@ -1,6 +1,6 @@
 """Plugin metadata only. AgentScope owns sessions, messages and scheduling."""
 
-from agentscope.app.storage._sql._tables import AgentRow, SkillRow
+from agentscope.app.storage._sql._tables import AgentRow, SessionRow, SkillRow
 from sqlalchemy import (
     JSON,
     Column,
@@ -9,6 +9,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     MetaData,
+    PrimaryKeyConstraint,
     String,
     Table,
     Text,
@@ -40,6 +41,15 @@ memory_notes = Table(
     Column("revision", String(32), nullable=False),
     Column("modified", Float, nullable=False),
 )
+memory_history = Table(
+    "harness_memory_history",metadata,
+    Column("revision",String(32),primary_key=True),
+    Column("owner",String(160),nullable=False),
+    Column("agent",String(255),ForeignKey(AgentRow.id,ondelete="CASCADE"),nullable=False),
+    Column("topic",String(64),nullable=False),
+    Column("snapshot",JSON,nullable=False),
+    Column("modified",Float,nullable=False),
+)
 skill_archives = Table(
     "harness_skill_archive",
     metadata,
@@ -68,23 +78,6 @@ async def receipt(engine: AsyncEngine, owner: str, session: str, path: str):
             select(reports).filter_by(owner=owner, session=session, path=path)
         )
         return result.mappings().one_or_none()
-
-
-tickets = Table(
-    "harness_ticket",
-    metadata,
-    Column("owner", String(160), primary_key=True),
-    Column("number", String(64), primary_key=True),
-    Column("description", String(2048), nullable=False),
-    Column("status", String(32), nullable=False),
-    Column("revision", Integer, nullable=False),
-)
-updates = Table(
-    "harness_ticket_receipt",
-    metadata,
-    Column("operation", String(64), primary_key=True),
-    Column("revision", Integer, nullable=False),
-)
 
 
 def service_engine(url):
@@ -137,6 +130,44 @@ agent_avatars = Table(
     Column("owner", String(160), nullable=False, index=True),
     Column("avatar_id", String(64), nullable=False),
 )
+# A summary of a session's older work and what it covers. Only committed rows are ever read.
+context_checkpoints = Table(
+    "harness_context_checkpoint",
+    metadata,
+    Column("owner", String(160), nullable=False),
+    Column(
+        "session", String(160), ForeignKey(SessionRow.id, ondelete="CASCADE"), nullable=False
+    ),
+    Column("generation", Integer, nullable=False),
+    Column("parent", Integer),
+    Column("revision", String(32), nullable=False),
+    Column("cursor", Integer, nullable=False),
+    Column("cursor_id", String(64), nullable=False),
+    Column("messages", JSON, nullable=False),
+    Column("blocks", Integer, nullable=False),
+    Column("route", String(255), nullable=False),
+    Column("policy_version", Integer, nullable=False),
+    Column("tools", String(64), nullable=False),
+    Column("skills", String(64), nullable=False),
+    Column("summary", Text, nullable=False),
+    Column("estimates", JSON, nullable=False),
+    Column("status", String(16), nullable=False, index=True),
+    Column("created", Float, nullable=False),
+    PrimaryKeyConstraint("owner", "session", "generation"),
+)
+# The one checkpoint a session resumes from.
+context_pointer = Table(
+    "harness_context_pointer",
+    metadata,
+    Column("owner", String(160), primary_key=True),
+    Column(
+        "session",
+        String(160),
+        ForeignKey(SessionRow.id, ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("generation", Integer, nullable=False),
+)
 run_events = Table(
     "harness_run_event",
     metadata,
@@ -144,5 +175,62 @@ run_events = Table(
     Column("seq", Integer, primary_key=True),
     Column("state", String(40), nullable=False),
     Column("detail", Text, nullable=False),
+    Column("created", Float, nullable=False),
+)
+
+# Read receipts and source decisions are owned through their run or authenticated owner.
+notice_reads = Table(
+    "harness_notice_read",
+    metadata,
+    Column("run_id", String(32), ForeignKey(runs.c.id), primary_key=True),
+    Column("seq", Integer, primary_key=True),
+)
+source_policies = Table(
+    "harness_csv_policy",
+    metadata,
+    Column("owner", String(160), primary_key=True),
+    Column("version", Integer, nullable=False),
+    Column("mode", String(16), nullable=False),
+)
+source_events = Table(
+    "harness_csv_event",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("owner", String(160), nullable=False, index=True),
+    Column("thread", String(100), nullable=False),
+    Column("external_id", String(100), nullable=False),
+    Column("asset", String(64), nullable=False),
+    Column("filename", String(200), nullable=False),
+    Column("context", Text, nullable=False),
+    Column("policy_version", Integer, nullable=False),
+    Column("created", Float, nullable=False, index=True),
+    Column("run_id", String(32), ForeignKey(runs.c.id), unique=True),
+    Column("receipt", String(64)),
+)
+
+# Membership is independent of the native agent's workspace and its lifecycle.
+projects = Table(
+    "harness_project", metadata,
+    Column("id", String(32), primary_key=True),
+    Column("owner", String(160), nullable=False, index=True),
+    Column("name", String(100), nullable=False),
+    Column("root", Text),
+    Column("managed", Integer, nullable=False),
+    Column("notes", Text, nullable=False),
+    Column("archived", Integer, nullable=False),
+    Column("updated", Float, nullable=False),
+    UniqueConstraint("owner", "root"),
+)
+project_sessions = Table(
+    "harness_project_session", metadata,
+    Column("session_id", String(160), ForeignKey(SessionRow.id, ondelete="CASCADE"), primary_key=True),
+    Column("project_id", String(32), ForeignKey(projects.c.id), nullable=False, index=True),
+)
+report_labels = Table(
+    "harness_report_label", metadata,
+    Column("owner", String(160), primary_key=True),
+    Column("session", String(160), primary_key=True),
+    Column("path", String(320), primary_key=True),
+    Column("title", String(160), nullable=False),
     Column("created", Float, nullable=False),
 )

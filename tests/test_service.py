@@ -17,7 +17,6 @@ from fakeredis import FakeServer
 from fakeredis.aioredis import FakeRedis
 
 from super_agent.app import build_app
-from super_agent.demo import seed
 from super_agent.identity import FileSharingPolicy, owner_id
 from super_agent.settings import Settings
 
@@ -36,7 +35,7 @@ async def running(cfg, bus=None):
 
 async def create(client):
     agent = (
-        (await client.post("/agent/", json={"name": "Local", "system_prompt": "Ticket"}))
+        (await client.post("/agent/", json={"name": "Local", "system_prompt": "Summarize project updates."}))
         .raise_for_status()
         .json()["agent_id"]
     )
@@ -91,7 +90,6 @@ async def test_two_replicas_share_approvals_and_results(tmp_path, action):
         running(cfg, RedisMessageBus(connection_pool=one.connection_pool)) as (_, a),
         running(cfg, RedisMessageBus(connection_pool=two.connection_pool)) as (app, b),
     ):
-        await seed(tmp_path)
         ids = await create(a)
         agent, session = ids["agent_id"], ids["session_id"]
         msg = {"name": "user", "role": "user", "content": [{"type": "text", "text": "report"}]}
@@ -123,11 +121,6 @@ async def test_two_replicas_share_approvals_and_results(tmp_path, action):
             )
 
         assert await listing() == []
-        if action == "deny":
-            # Changing mode on another replica must not answer the parked approval.
-            (await b.patch(f"/sessions/{session}", params=ids, json={"permission_mode": "bypass"})).raise_for_status()
-            await status(a, ids, "awaiting_permission")
-            assert await listing() == []
         if action == "interrupt":
             (
                 await b.post(f"/sessions/{session}/interrupt", params={"agent_id": agent})
@@ -176,7 +169,7 @@ async def test_two_replicas_share_approvals_and_results(tmp_path, action):
                 .json()["token"]
             )
             assert (
-                "DEMO-1"
+                "report"
                 in (await b.get("/workspace/files", params={**params, "token": token}))
                 .raise_for_status()
                 .text
@@ -205,6 +198,226 @@ async def test_two_replicas_share_approvals_and_results(tmp_path, action):
             assert entries == []
     await one.connection_pool.aclose()
     await two.connection_pool.aclose()
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected_status", "report_count", "refusal"),
+    [
+        ("bypass", "idle", 1, None),
+        ("explore", "idle", 0, "explore"),
+        ("dont_ask", "idle", 0, "dont_ask"),
+        ("accept_edits", "awaiting_permission", 0, None),
+        ("default", "awaiting_permission", 0, None),
+    ],
+)
+async def test_mode_change_rechecks_parked_approval(tmp_path, mode, expected_status, report_count, refusal):
+    backend = FakeServer()
+    one, two = [FakeRedis(server=backend, decode_responses=True) for _ in range(2)]
+    cfg = Settings(data_dir=tmp_path)
+    async with (
+        running(cfg, RedisMessageBus(connection_pool=one.connection_pool)) as (_, a),
+        running(cfg, RedisMessageBus(connection_pool=two.connection_pool)) as (app, b),
+    ):
+        ids = await create(a)
+        agent, session = ids["agent_id"], ids["session_id"]
+        msg = {"name": "user", "role": "user", "content": [{"type": "text", "text": "report"}]}
+        queued = await a.post("/chat/", json={**ids, "input": msg})
+        assert queued.raise_for_status().json()["queue_item_id"]
+        await status(b, ids, "awaiting_permission")
+        # The switch lands on the other replica, which owns neither the card nor the session.
+        (
+            await b.patch(f"/sessions/{session}", params=ids, json={"permission_mode": mode})
+        ).raise_for_status()
+        await status(a, ids, expected_status)
+        listing = (
+            (
+                await a.get(
+                    "/workspace/directories",
+                    params={**ids, "path": f"artifacts/{session}", "exports_only": True},
+                )
+            )
+            .raise_for_status()
+            .json()["entries"]
+        )
+        assert len(listing) == report_count
+        record = await app.state.storage.get_session(
+            owner_id("local", "development", "operator"), agent, session
+        )
+        # The mode, not a saved rule, answered the prompt.
+        assert not record.state.permission_context.allow_rules
+        assert record.state.permission_context.mode.value == mode
+        history = (await a.get(f"/sessions/{session}/messages", params=ids)).json()["messages"]
+        results = [
+            block for msg in history for block in msg["content"] if block["type"] == "tool_result"
+        ]
+        if refusal:
+            assert [block["state"] for block in results] == ["success", "denied"]
+            assert refusal in str(results[-1]["output"])
+        else:
+            assert [block["state"] for block in results] == ["success"] * len(results)
+    await one.connection_pool.aclose()
+    await two.connection_pool.aclose()
+
+
+async def test_mode_change_while_the_answer_is_running_waits_for_the_reply(tmp_path, monkeypatch):
+    from super_agent.demo_model import DemoModel
+
+    generate = DemoModel._call_api
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def paused(model, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            # The reply has resumed on the user's own answer and is still running here.
+            entered.set()
+            await release.wait()
+        return await generate(model, *args, **kwargs)
+
+    monkeypatch.setattr(DemoModel, "_call_api", paused)
+    backend = FakeServer()
+    one, two = [FakeRedis(server=backend, decode_responses=True) for _ in range(2)]
+    cfg = Settings(data_dir=tmp_path)
+    async with (
+        running(cfg, RedisMessageBus(connection_pool=one.connection_pool)) as (_, a),
+        running(cfg, RedisMessageBus(connection_pool=two.connection_pool)) as (app, b),
+    ):
+        ids = await create(a)
+        agent, session = ids["agent_id"], ids["session_id"]
+        msg = {"name": "user", "role": "user", "content": [{"type": "text", "text": "report"}]}
+        queued = await a.post("/chat/", json={**ids, "input": msg})
+        assert queued.raise_for_status().json()["queue_item_id"]
+        await status(b, ids, "awaiting_permission")
+        owner = owner_id("local", "development", "operator")
+        record = await app.state.storage.get_session(owner, agent, session)
+        pending = next(
+            c
+            for m in record.state.context
+            for c in m.get_content_blocks("tool_call")
+            if c.state == "asking"
+        )
+        decision = {
+            "type": "USER_CONFIRM_RESULT",
+            "reply_id": record.state.reply_id,
+            "confirm_results": [
+                {"confirmed": True, "tool_call": pending.model_dump(mode="json"), "rules": None}
+            ],
+        }
+        (await a.post("/chat/", json={**ids, "input": decision})).raise_for_status()
+        await asyncio.wait_for(entered.wait(), 10)
+        # Storage still shows the call as asking while the reply runs on the other replica.
+        (
+            await b.patch(f"/sessions/{session}", params=ids, json={"permission_mode": "bypass"})
+        ).raise_for_status()
+        release.set()
+        await status(b, ids, "idle")
+        entries = (
+            (
+                await a.get(
+                    "/workspace/directories",
+                    params={**ids, "path": f"artifacts/{session}", "exports_only": True},
+                )
+            )
+            .raise_for_status()
+            .json()["entries"]
+        )
+        assert len(entries) == 1
+        saved = await app.state.storage.get_session(owner, agent, session)
+        assert saved.state.permission_context.mode.value == "bypass"
+        reply = await app.state.storage.get_message(owner, session, saved.state.reply_id)
+        assert reply.finished_reason == "completed" and reply.error is None
+    await one.connection_pool.aclose()
+    await two.connection_pool.aclose()
+
+
+async def test_mode_change_resumes_a_parked_browser_tool(tmp_path, monkeypatch):
+    from agentscope.message import TextBlock, ToolCallBlock
+    from agentscope.model import ChatResponse
+
+    from super_agent.demo_model import DemoModel
+
+    async def model(self, model_name, messages, **kwargs):
+        answered = any(b.type == "tool_result" for m in messages for b in m.content)
+        block = (
+            TextBlock(text="已记录。")
+            if answered
+            else ToolCallBlock(id="browser-call", name="client__notes", input='{"text": "hi"}')
+        )
+        return ChatResponse(content=[block], is_last=True)
+
+    monkeypatch.setattr(DemoModel, "_call_api", model)
+    tool = {
+        "name": "client__notes",
+        "description": "take a note",
+        "read_only": False,
+        "input_schema": {
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+        },
+    }
+    msg = {"name": "user", "role": "user", "content": [{"type": "text", "text": "记一条笔记"}]}
+    owner = owner_id("local", "development", "operator")
+    async with running(Settings(data_dir=tmp_path)) as (app, client):
+        ids = await create(client)
+        agent, session = ids["agent_id"], ids["session_id"]
+        # Only the browser can run this tool, and it sends the definition with each request.
+        queued = await client.post(
+            "/chat/", json={**ids, "input": msg, "client_external_tools": [tool]}
+        )
+        assert queued.raise_for_status().json()["queue_item_id"]
+        await status(client, ids, "awaiting_permission")
+        path = f"/sessions/{session}"
+        (await client.patch(path, params=ids, json={"permission_mode": "bypass"})).raise_for_status()
+        await status(client, ids, "awaiting_external_result")
+        record = await app.state.storage.get_session(owner, agent, session)
+        [call] = [c for c in record.state.get_awaiting_tool_calls() if c.name == "client__notes"]
+        assert call.state == "submitted"
+        result = {
+            "type": "EXTERNAL_EXECUTION_RESULT",
+            "reply_id": record.state.reply_id,
+            "execution_results": [
+                {
+                    "type": "tool_result",
+                    "id": call.id,
+                    "name": call.name,
+                    "output": [{"type": "text", "text": "saved in the browser"}],
+                    "state": "success",
+                }
+            ],
+        }
+        (
+            await client.post(
+                "/chat/", json={**ids, "input": result, "client_external_tools": [tool]}
+            )
+        ).raise_for_status()
+        await status(client, ids, "idle")
+        history = (await client.get(path + "/messages", params=ids)).json()["messages"]
+        assert [
+            b["state"] for m in history for b in m["content"] if b["type"] == "tool_result"
+        ] == ["success"]
+
+        # Without the definition, as after a restart on an in-memory bus, the card stays.
+        other = await create(client)
+        queued = await client.post(
+            "/chat/", json={**other, "input": msg, "client_external_tools": [tool]}
+        )
+        assert queued.raise_for_status().json()["queue_item_id"]
+        await status(client, other, "awaiting_permission")
+        await app.state.core_runs.bus.registry_del(
+            f"harness:client-tools:{other['session_id']}", "tools"
+        )
+        (
+            await client.patch(
+                f"/sessions/{other['session_id']}", params=other, json={"permission_mode": "bypass"}
+            )
+        ).raise_for_status()
+        await asyncio.sleep(1.5)
+        current = (
+            await client.get(f"/sessions/{other['session_id']}/status", params={"agent_id": other["agent_id"]})
+        ).raise_for_status().json()
+        assert current["status"] == "awaiting_permission"
 
 
 async def test_local_api_contract(tmp_path):
@@ -237,18 +450,31 @@ async def test_local_api_contract(tmp_path):
                 "dont_ask",
             ],
             "workspace_exports": True,
+            "projects": True,
+            "local_projects": True,
             "agentic_memory": True,
             "library_import": True,
             "composer_references": True,
             "assistant_chat": True,
             "core_runs": True,
-            "team_runs": False,
+            "role_delegation": True,
+            "conversation_outputs": True,
+            "message_edits": True,
+            "workbench": True,
+            "workbench_tasks": True,
+            "assistant_workspace": True,
+            "group_protocol": 1,
             "bot_avatars": True,
             "managed_report": False,
             "scheduler_running_on_instance": False,
             "knowledge_base_enabled": False,
             "persistent_confirmation_rules": True,
+            "plugins": [],
+            "context_engine": True,
+            "run_policy": "autonomous",
         }
+        # A run's context is diagnostics only: its route is listed, and has no request body.
+        assert "/runs/{rid}/context" in schema["paths"]
         assert "/chat/" in schema["paths"] and not any(
             p.startswith("/sop/") for p in schema["paths"]
         )
@@ -319,7 +545,6 @@ async def test_configured_session_modes(tmp_path):
 )
 async def test_business_tools_follow_permission_mode(tmp_path, mode, expected_status, report_count):
     async with running(Settings(data_dir=tmp_path)) as (_, client):
-        await seed(tmp_path)
         ids = await create(client)
         (
             await client.patch(
@@ -373,7 +598,6 @@ async def test_switch_permission_mode_while_reply_is_running(tmp_path, monkeypat
 
     monkeypatch.setattr(DemoModel, "_call_api", paused)
     async with running(Settings(data_dir=tmp_path)) as (_, client):
-        await seed(tmp_path)
         ids = await create(client)
         path = "/sessions/" + ids["session_id"]
         body = {"permission_mode": "explore"}
@@ -484,19 +708,18 @@ async def test_oidc_tenants_same_subject_and_spoofed_header(tmp_path, local_jwks
             (
                 await client.post(
                     "/run-inputs",
-                    files={"file": ("a.csv", b"ticket_id,expected,actual,evidence\nX,1,1,E")},
+                    files={"file": ("meeting.md", b"Review on Friday")},
                     headers=headers("A"),
                 )
             )
             .raise_for_status()
             .json()
         )
-        app.state.core_runs.cfg.team_runs = True
         req = {
             "session_id": home["session_id"],
-            "request_id": "private-team",
+            "request_id": "private-brief",
             "text": "review",
-            "team_profile": "ticket-review-v1",
+            "agent_id": home["agent_id"],
             "attachments": [source],
         }
         rid = (
@@ -609,7 +832,7 @@ async def test_sharing_grant_and_revoke(tmp_path):
 async def test_native_budget_finishes_reply_without_publishing(tmp_path):
     async with running(Settings(data_dir=tmp_path, token_budget=1)) as (_, client):
         ids = await create(client)
-        msg = {"name": "user", "role": "user", "content": [{"type": "text", "text": "核对工单"}]}
+        msg = {"name": "user", "role": "user", "content": [{"type": "text", "text": "核对会议记录"}]}
         (await client.post("/chat/", json={**ids, "input": msg})).raise_for_status()
         for _ in range(120):
             history = await client.get(f"/sessions/{ids['session_id']}/messages", params=ids)
@@ -698,6 +921,5 @@ async def test_chat_composer_lists_session_resources(tmp_path):
         )
         assert {item["name"] for item in tools} == {
             "publish_report",
-            "lookup_ticket",
-            "update_ticket",
+            "publish_file",
         }

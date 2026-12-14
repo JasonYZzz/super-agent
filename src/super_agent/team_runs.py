@@ -9,8 +9,10 @@ from contextlib import aclosing
 
 from agentscope.app._service._model import get_model
 from agentscope.app.storage import AgentData, AgentRecord, SessionConfig
+from agentscope.exception._classification import _classify_error
 from agentscope.message import AssistantMsg, SystemMsg, TextBlock, UserMsg
 from agentscope.model import ChatResponse
+from agentscope.types import ErrorType
 from fastapi import HTTPException
 from httpx import TransportError
 from sqlalchemy import select
@@ -30,6 +32,45 @@ from .ticket_review import (
 )
 
 log = logging.getLogger(__name__)
+
+
+class Unmeasured(Exception):
+    """The provider answered without a usage receipt, so the call cannot be priced."""
+
+
+# What this executor saw when a dispatched call failed: the text once the member gives
+# up, the text while it retries on its own, and whether the provider may have billed a
+# call that returned no usage. Unlike a lost executor, none of these owes a ledger.
+CALL_FAILURES = {
+    ErrorType.AUTHENTICATION: ("模型凭据无效，请检查凭据后重试此成员", None, False),
+    ErrorType.PERMISSION: ("当前凭据无权使用该模型，请更换凭据后重试此成员", None, False),
+    ErrorType.INVALID_REQUEST: ("模型拒绝了请求，请检查模型名称和参数后重试此成员", None, False),
+    ErrorType.RATE_LIMIT: ("模型服务限流，可稍后重试此成员", "模型服务限流，稍后自动重试", False),
+    ErrorType.UPSTREAM: (
+        "模型服务暂时不可用，可稍后重试此成员",
+        "模型服务暂时不可用，稍后自动重试",
+        True,
+    ),
+    ErrorType.CONNECTION: (
+        "无法连接模型服务，可稍后重试此成员",
+        "无法连接模型服务，稍后自动重试",
+        True,
+    ),
+    "timeout": (
+        (
+            "成员核查超过 {limit} 秒上限。请减少本批工单数量，或请管理员调大 "
+            "HARNESS_TEAM_CALL_TIMEOUT 后重试此成员"
+        ),
+        None,
+        True,
+    ),
+    "unmeasured": ("模型未返回用量，无法计入预算，请更换模型后重试此成员", None, True),
+    "interrupted": (
+        "服务重启中断了成员核查，可重试此成员",
+        "服务重启中断了成员核查，稍后自动重新派工",
+        True,
+    ),
+}
 
 
 def identifier(*parts):
@@ -100,6 +141,7 @@ def summary(team):
         "state",
         "detail",
         "tokens",
+        "estimated",
         "result_hash",
         "reservation",
         "operation",
@@ -120,12 +162,16 @@ class TeamRuns:
         self.core = core
         self.jobs = {}
         self.dispatch_lock = asyncio.Lock()
+        self.closing = False
 
     async def close(self):
+        # Lets a dispatched call record that this service, not the provider, ended it.
+        self.closing = True
         jobs = list(self.jobs.values())
         for job in jobs:
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
+        self.closing = False
 
     def inputs(self, row):
         return read_tickets(self.core, row["owner"], row["data"]["request"]["attachments"])
@@ -154,15 +200,19 @@ class TeamRuns:
 
     async def change(self, row, role, state, detail, **patch):
         team = row["data"]["team"]
+        estimated = patch.pop("estimated", 0)
         step = dict(team["steps"][role], **patch, state=state, detail=detail)
         if state == "calling":
             step["started_at"] = time.time()
         elif state in {"passed", "failed"}:
             step["finished_at"] = time.time()
+        if estimated:
+            # A call with no usage receipt keeps its reservation against the budget.
+            step["estimated"] = step.get("estimated", 0) + estimated
         team = dict(team, steps={**team["steps"], role: step})
         parent = row["state"] if row["state"] == "canceling" else "running"
         usage = dict(row["data"].get("usage") or {})
-        charged = patch.get("tokens", 0)
+        charged = patch.get("tokens", 0) + estimated
         if "usage" in patch:
             for k, v in patch["usage"].items():
                 usage[k] = usage.get(k, 0) + v
@@ -170,17 +220,32 @@ class TeamRuns:
             row,
             parent,
             f"{step['name']} · {detail}",
+            verify_source=state in {"calling", "preparing"},
             team=team,
             reason=None,
             usage=usage,
             tokens=row["data"]["tokens"] + charged,
         )
 
+    def failure(self, step, kind, outcome):
+        error, retrying, unverified = CALL_FAILURES.get(
+            kind, ("模型调用失败，可重试此成员", None, True)
+        )
+        receipt = {"kind": kind, "error": error.format(limit=self.core.cfg.team_call_timeout)}
+        if retrying:
+            receipt.update(transient=True, retrying=retrying)
+        receipt.update(outcome or {})
+        if unverified and not outcome:
+            receipt["estimated"] = step["reservation"]
+        return receipt
+
     async def execute(self, row, step, payload, config):
         core = self.core
         owner, rid, op = row["owner"], row["id"], step["operation"]
         aid, sid, role = step["agent_id"], step["session_id"], step["role"]
         called = False
+        timer = None
+        outcome = None
         try:
             async with core.bus.acquire_lock(f"harness:team-agent:{aid}", ttl_secs=30):
                 if not await core.storage.get_agent(owner, aid):
@@ -238,6 +303,11 @@ class TeamRuns:
                     or time.time() >= current["expires"]
                 ):
                     return
+                if not await core.store.source_authorized(owner, live["data"].get("source_event")):
+                    await self.change(
+                        live, role, "queued", "等待来源重新授权", claim=None, reservation=0
+                    )
+                    return
                 if await self.change(
                     live,
                     role,
@@ -247,7 +317,7 @@ class TeamRuns:
                 ):
                     break
             called = True
-            async with asyncio.timeout(core.cfg.team_call_timeout):
+            async with asyncio.timeout(core.cfg.team_call_timeout) as timer:
                 response = await model([prompt, message], tools=[], _skip_text_continuation=True)
                 if not isinstance(response, ChatResponse):
                     last = None
@@ -257,7 +327,7 @@ class TeamRuns:
                                 last = part
                     response = last
                 if not response or response.usage is None:
-                    raise RuntimeError("缺少模型用量回执")
+                    raise Unmeasured("缺少模型用量回执")
                 usage = response.usage
                 text = "".join(b.text for b in response.content if isinstance(b, TextBlock))
                 bill = {
@@ -266,7 +336,8 @@ class TeamRuns:
                     "output_tokens": usage.output_tokens,
                     "cache_input_tokens": usage.cache_input_tokens or 0,
                 }
-                result = {"usage": bill, "tokens": core.cost(usage)}
+                outcome = {"usage": bill, "tokens": core.cost(usage)}
+                result = dict(outcome)
                 try:
                     notes = validate(role, payload["records"], text)
                     blob = json.dumps(notes, ensure_ascii=False).encode()
@@ -286,10 +357,13 @@ class TeamRuns:
                     ),
                 )
         except asyncio.CancelledError:
+            # A stopping service ended the call itself. A killed one cannot run this and
+            # leaves the lease to expire into a reconciliation an operator must settle.
+            if called and self.closing:
+                await self.save(rid, step["claim"], self.failure(step, "interrupted", outcome))
             raise
         except Exception as exc:  # noqa: BLE001 - provider adapters have independent exception types
             log.warning("Team attempt %s stopped (%s)", op, type(exc).__name__)
-            # After dispatch an exception alone cannot prove zero provider cost.
             if not called:
                 await self.save(
                     rid,
@@ -301,6 +375,18 @@ class TeamRuns:
                         ),
                     },
                 )
+            else:
+                # What this executor watched needs no ledger: the owner retries or cancels.
+                kind = (
+                    "interrupted"
+                    if self.closing
+                    else "timeout"
+                    if timer is not None and timer.expired()
+                    else "unmeasured"
+                    if isinstance(exc, Unmeasured)
+                    else str(_classify_error(exc).type)
+                )
+                await self.save(rid, step["claim"], self.failure(step, kind, outcome))
 
     async def tick(self, row):
         core, d = self.core, row["data"]
@@ -316,9 +402,10 @@ class TeamRuns:
                 continue
             receipt = await self.receipt(step["claim"])
             if receipt:
-                failures = step.get("setup_failures", 0)
+                counter = "setup_failures" if state == "preparing" else "call_failures"
+                failures = step.get(counter, 0)
                 if (
-                    state == "preparing"
+                    state in {"preparing", "calling"}
                     and receipt.get("transient")
                     and failures < 2
                     and row["state"] != "canceling"
@@ -328,20 +415,18 @@ class TeamRuns:
                         row,
                         role,
                         "queued",
-                        "成员连接暂时不可用，稍后重试",
+                        receipt.get("retrying", "成员连接暂时不可用，稍后重试"),
                         claim=None,
-                        setup_failures=failures + 1,
                         not_before=now + 2**failures,
+                        **{counter: failures + 1},
+                        **{k: receipt[k] for k in ("usage", "tokens", "estimated") if k in receipt},
                     )
                     return
                 ok = "result_hash" in receipt
-                await self.change(
-                    row,
-                    role,
-                    "passed" if ok else "failed",
-                    "已验收" if ok else receipt["error"],
-                    **receipt,
-                )
+                detail = "已验收" if ok else receipt["error"]
+                if not ok and receipt.get("transient") and failures >= 2:
+                    detail = f"{detail}（已自动重试 {failures} 次）"
+                await self.change(row, role, "passed" if ok else "failed", detail, **receipt)
                 return
             if now > step["expires"] and state != "unknown":
                 if state == "preparing":
@@ -422,6 +507,9 @@ class TeamRuns:
                 await core.store.move(
                     row, "waiting_reconciliation", "成员调用缺少回执，请核实后重查", reason="team"
                 )
+            return
+        if not await core.store.source_authorized(row["owner"], d.get("source_event")):
+            await self.wait(row, "source_policy", "来源规则已变更，请在来源页重新授权")
             return
         if queued and not session.config.chat_model_config:
             await self.wait(row, "model", "请在父会话选择聊天模型")
@@ -519,6 +607,8 @@ class TeamRuns:
         attachments = [a.model_dump() for a in turn.attachments] or pending.get(
             "attachments", d["request"]["attachments"]
         )
+        if d.get("source_event") and attachments != d["request"]["attachments"]:
+            raise HTTPException(409, "来源委托仅允许核查已授权的原始 CSV")
         await asyncio.to_thread(read_tickets, self.core, row["owner"], attachments)
         goal = pending.get("goal", d["team"]["instructions"])
         if turn.text.strip():
@@ -573,6 +663,7 @@ class TeamRuns:
                 "工单报告已批准发布",
                 commands=commands,
                 reason=None,
+                verify_source=True,
                 result={
                     "kind": "workspace",
                     "publication": identifier(row["id"], team["revision"], key),

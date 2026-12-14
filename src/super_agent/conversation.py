@@ -6,9 +6,9 @@ import re
 from fastapi import HTTPException
 
 from .run_credentials import contains_credential, credential_requested
-from .run_files import PPT, REPORT, report_domain
+from .run_files import BRIEF_TEMPLATES, PPT, REPORT, report_domain
 from .run_store import TERMINAL
-from .runs import NewRun, body_hash
+from .runs import OPTIONAL_LIMITS, NewRun, body_hash
 
 
 def formats(text):
@@ -32,11 +32,11 @@ async def report_parent(core, owner, session_id):
         cursor = history[-1]["id"]
 
 
-async def send_turn(core, owner, turn):
-    aid = core.assistant_id(owner)
+async def send_turn(core, owner, turn, *, edit_source=None, edit_hash=None):
+    aid = turn.agent_id or core.assistant_id(owner)
     session = await core.storage.get_session(owner, aid, turn.session_id)
     if not session or session.agent_id != aid:
-        raise HTTPException(404, "通用助手会话不存在")
+        raise HTTPException(404, "助理会话不存在")
     text = turn.text.strip()
     if contains_credential(text):
         raise HTTPException(422, "请使用当前回复中的密钥输入框。")
@@ -46,8 +46,15 @@ async def send_turn(core, owner, turn):
         if not (core.files / "inputs" / owner / attachment.asset).is_file():
             raise HTTPException(404, "附件不存在")
     payload = turn.model_dump()
-    if turn.team_profile is None:
-        payload.pop("team_profile", None)
+    if turn.preview_ref is None:
+        payload.pop("preview_ref")
+    if turn.ppt_template is None:
+        payload.pop("ppt_template")
+    if aid == core.assistant_id(owner):
+        payload.pop("agent_id", None)
+    for field in OPTIONAL_LIMITS:
+        if payload.get(field) is None:
+            payload.pop(field, None)
     for attachment in payload["attachments"]:
         if attachment.get("model_media_type") is None:
             attachment.pop("model_media_type", None)
@@ -56,7 +63,9 @@ async def send_turn(core, owner, turn):
             payload.pop(field)
     key = body_hash(payload)
     if turn.reply_to:
-        row = await core.store.one(owner=owner, session_id=turn.session_id, id=turn.reply_to)
+        row = await core.store.one(
+            owner=owner, agent_id=aid, session_id=turn.session_id, id=turn.reply_to
+        )
         if not row:
             raise HTTPException(404, "找不到对应的对话记录")
         if row["data"].get("commands", {}).get(turn.request_id) == key:
@@ -65,6 +74,22 @@ async def send_turn(core, owner, turn):
             raise HTTPException(409, "上一轮已结束，请重新发送")
         if row["data"].get("team"):
             return await core.teams.revise(row, turn, key)
+        # Concurrent item comments target the same Run. Reload after a lost CAS only
+        # while it is still the same ordinary conversation, never reapply consent.
+        if row["data"].get("item_link") and not {PPT, REPORT}.intersection(row["data"]["skills"]):
+            for _ in range(3):
+                updated = await supplement(core, row, turn, key, retry=True)
+                if updated:
+                    return updated
+                row = await core.store.one(
+                    owner=owner, agent_id=aid, session_id=turn.session_id, id=turn.reply_to
+                )
+                if not row:
+                    raise HTTPException(404, "找不到对应的对话记录")
+                if row["data"].get("commands", {}).get(turn.request_id) == key:
+                    return row
+                if row["state"] in TERMINAL:
+                    raise HTTPException(409, "上一轮已结束，请重新发送")
         return await supplement(core, row, turn, key)
     refs = []
     for line in text.splitlines():
@@ -82,15 +107,26 @@ async def send_turn(core, owner, turn):
         ws = await core.workspaces.get_workspace(
             owner, aid, turn.session_id, session.config.workspace_id
         )
-        names = {s.name for s in await ws.list_skills(agent_id=aid)} | {REPORT, PPT}
+        names = {s.name for s in await ws.list_skills(agent_id=aid)} | {
+            REPORT,
+            PPT,
+            *BRIEF_TEMPLATES,
+            *core.plugins,
+        }
         refs.extend(name for name in invocations if name in names)
+    if turn.ppt_template is not None:
+        plugin = core.plugins.get("ppt-master")
+        if plugin is None:
+            raise HTTPException(409, "PPT 插件未启用")
+        refs.append(plugin.id)
     refs = list(dict.fromkeys(refs))
     asset = turn.attachments[0] if turn.attachments else None
     if len(turn.attachments) > 1 and (REPORT in refs or PPT in refs):
         raise HTTPException(422, "此技能每次接收一个源文件")
     body = NewRun(
         conversation=True,
-        team_profile=turn.team_profile,
+        preview_ref=turn.preview_ref,
+        ppt_template=turn.ppt_template,
         client_builtin_tools=turn.client_builtin_tools,
         client_external_tools=turn.client_external_tools,
         goal=text or "请查看附件",
@@ -102,20 +138,24 @@ async def send_turn(core, owner, turn):
         filename=asset.filename if asset else "input.txt",
         skill_refs=refs,
         required_formats=formats(text),
+        token_limit=turn.token_limit,
+        round_limit=turn.round_limit,
+        timeout_seconds=turn.timeout_seconds,
     )
     if PPT in refs:
         body.report_parent = await report_parent(core, owner, turn.session_id)
         body.ppt_mode = "outline" if asset else ("full_text" if "全文" in text else None)
-    return await core.submit(owner, body, admission_hash=key)
+    return await core.submit(owner, body, admission_hash=edit_hash or key, edit_source=edit_source)
 
 
-async def supplement(core, row, turn, key):
+async def supplement(core, row, turn, key, *, retry=False):
     d = row["data"]
     if turn.request_id in d.get("commands", {}):
         raise HTTPException(409, "消息编号已使用")
     if row["state"] in {"waiting_reconciliation", "canceling"}:
         raise HTTPException(409, "请先核实或结清当前作业")
     req = dict(d["request"])
+    req["preview_ref"] = turn.preview_ref
     for field in ("client_builtin_tools", "client_external_tools"):
         if field in turn.model_fields_set:
             req[field] = turn.model_dump(include={field})[field]
@@ -205,12 +245,16 @@ async def supplement(core, row, turn, key):
         asset=req.get("asset"),
         commands={**d.get("commands", {}), turn.request_id: key},
         supplements=[*d.get("supplements", []), line],
+        schedule_draft=None,
+        # A changed instruction can revoke or redirect the old write intent.
+        # Require a fresh, verified read before revising after a supplement.
+        revision_source=None,
         result=None,
         plan=[],
         repeats=0,
         continuations=0,
         continuation=None,
     )
-    if not changed:
+    if not changed and not retry:
         raise HTTPException(409, "执行状态已更新，请重新发送")
     return changed

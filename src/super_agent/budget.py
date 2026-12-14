@@ -1,7 +1,7 @@
 """Weighted usage accounting and a budget guard that is checked before each model call."""
 
 from agentscope.event import ModelCallEndEvent, ReplyStartEvent
-from agentscope.message import AssistantMsg, HintBlock
+from agentscope.message import AssistantMsg, HintBlock, Usage
 from agentscope.middleware import MiddlewareBase
 from agentscope.tool import ToolChoice
 
@@ -54,13 +54,13 @@ def _retire_hints(agent):
 
 
 class BudgetGuard(MiddlewareBase):
-    """Bound one reply in weighted tokens without cutting off the tools that finish a task.
+    """Count what each reply spends, and bound it only where a policy sets a limit.
 
-    For a run the limit is what is left of the task budget, so that budget is enforced before
-    each model call instead of only between replies. Past the limit the model may still call
-    ``done_tools``; a reply with none is closed with a text-only answer. Unlike the framework's
-    reply budget, the limit is never smaller than the context a single call already re-sends.
-    """
+    Every reply is metered in weighted tokens. With a limit, a run's is what is left of its task
+    budget, so that budget is enforced before each model call instead of only between replies:
+    past it the model may still call ``done_tools``, and a reply with none is closed with a
+    text-only answer. Without one, as for an autonomous run, the counts are only reported.
+"""
 
     def __init__(
         self,
@@ -78,6 +78,27 @@ class BudgetGuard(MiddlewareBase):
         self.done_tools = sorted(done_tools)
         self.task = task
         self.on_forced = on_forced
+
+    @staticmethod
+    def charge(agent, usage, cache_weight):
+        """Add a model call made outside the reply loop, such as a summary, to this reply's cost."""
+        if usage is None:
+            return
+        state = agent.state.middle_context.setdefault(BudgetGuard.__name__, {})
+        state[agent.state.reply_id] = state.get(agent.state.reply_id, 0) + weighted(
+            usage, cache_weight
+        )
+        state[CALLS] = state.get(CALLS, 0) + 1
+        reply = agent.state.get_reply_message(agent.name)
+        if reply is not None:
+            reply.append_usage(
+                Usage(
+                    input_tokens=usage.input_tokens,
+                    output_tokens=usage.output_tokens,
+                    cache_input_tokens=usage.cache_input_tokens or 0,
+                    cache_creation_input_tokens=usage.cache_creation_input_tokens or 0,
+                )
+            )
 
     async def on_reply(self, agent, input_kwargs, next_handler):
         key = await self.get_middleware_key()

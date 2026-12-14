@@ -14,7 +14,9 @@ from agentscope.app.workspace_manager import (
 from agentscope.mcp import HttpMCPConfig, MCPClient
 from sqlalchemy import select
 
+from .projects import project_workspace
 from .records import bindings, insert_once
+from .run_files import BRIEF_TEMPLATES
 from .settings import Settings
 
 log = logging.getLogger(__name__)
@@ -38,7 +40,7 @@ def make_manager(cfg: Settings):
         "default_mcps": mcps,
         "skill_paths": [
             str(Path(__file__).parent / "skills" / name)
-            for name in ("reporting", "evidence-analysis")
+            for name in ("reporting", "evidence-analysis", *BRIEF_TEMPLATES)
         ],
     }
     root = str((cfg.workspace_dir or cfg.data_dir / "workspaces").resolve())
@@ -92,19 +94,29 @@ class BoundWorkspaces(WorkspaceManagerBase):
     async def close_all(self):
         await self.native.close_all()
 
+    def workspace_agent(self,agent_id,session_id,workspace_id):
+        # The local SDK resolves its root from agent_id even for separate session IDs.
+        if isinstance(self.native, LocalWorkspaceManager) and workspace_id and workspace_id.startswith("job-"):
+            if workspace_id!="job-"+session_id or len(session_id)!=32 or any(c not in "0123456789abcdef" for c in session_id):
+                raise PermissionError("Invalid job workspace binding")
+            return workspace_id
+        return agent_id
+
     async def get_workspace(self, user_id, agent_id, session_id, workspace_id=None):
-        ws = await self.native.get_workspace(user_id, agent_id, session_id, workspace_id)
-        return await self._verify_workspace(ws, user_id, agent_id, session_id)
+        ws = await self.native.get_workspace(user_id, self.workspace_agent(agent_id,session_id,workspace_id), session_id, workspace_id)
+        verified = await self._verify_workspace(ws, user_id, agent_id, session_id)
+        return await project_workspace(self.engine, verified, user_id, session_id)
 
     @asynccontextmanager
     async def lease_workspace(self, user_id, agent_id, session_id, workspace_id=None):
         async with self.native.lease_workspace(
             user_id=user_id,
-            agent_id=agent_id,
+            agent_id=self.workspace_agent(agent_id,session_id,workspace_id),
             session_id=session_id,
             workspace_id=workspace_id,
         ) as ws:
-            yield await self._verify_workspace(ws, user_id, agent_id, session_id)
+            verified = await self._verify_workspace(ws, user_id, agent_id, session_id)
+            yield await project_workspace(self.engine, verified, user_id, session_id)
 
     async def _verify_workspace(self, ws, user_id, agent_id, session_id):
         wid = ws.workspace_id

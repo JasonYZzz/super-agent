@@ -11,13 +11,16 @@ from pydantic import ValidationError
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
+from .runs import ClientTools
+
 log = logging.getLogger("uvicorn.error.harness")
 
 
 class ServiceBoundary(BaseHTTPMiddleware):
-    def __init__(self, app, identity, storage, session_modes, runs):
+    def __init__(self, app, identity, storage, session_modes, runs, core):
         super().__init__(app)
         self.runs = runs
+        self.core = core
         self.identity = identity
         self.storage = storage
         self.session_modes = session_modes
@@ -95,15 +98,21 @@ class ServiceBoundary(BaseHTTPMiddleware):
                     agent_id = request.query_params.get("agent_id")
                     if not agent_id:
                         raise HTTPException(422, "Missing agent_id")
-                    record = await self.storage.set_permission_mode(
+                    changed = await self.storage.set_permission_mode(
                         principal.owner, agent_id, path.rsplit("/", 1)[1],
                         PermissionMode(body["permission_mode"]),
                     )
-                    if record is None:
+                    if changed is None:
                         raise HTTPException(404, "Session not found")
+                    record, parked = changed
+                    if parked:
+                        self.core.recheck(principal.owner, agent_id, record.id, parked)
                     return JSONResponse(record.model_dump(mode="json"))
                 if path == "/chat" or path.startswith("/chat/queue"):
                     await self.validate_chat(body, principal.owner)
+                    tools = ClientTools.model_validate(body)
+                    if tools.client_builtin_tools or tools.client_external_tools:
+                        await self.core.remember_client_tools(body["session_id"], tools.model_dump())
             if path == "/workspace/status" and request.query_params.get("cwd"):
                 raise HTTPException(403, "Workspace root is managed by the service")
         except (ValueError, TypeError, KeyError, ValidationError):
@@ -120,6 +129,9 @@ class ServiceBoundary(BaseHTTPMiddleware):
         if not session or session.agent_id != body["agent_id"]:
             raise HTTPException(404, "Session not found")
         value = body.get("input")
+        if value is not None and not (isinstance(value,dict) and value.get("type") in {"USER_CONFIRM_RESULT","EXTERNAL_EXECUTION_RESULT"}):
+            from .groups.bots import check_active
+            await check_active(self.core, owner, body["agent_id"])
         if (
             not isinstance(value, dict)
             or value.get("type") not in {"USER_CONFIRM_RESULT", "EXTERNAL_EXECUTION_RESULT"}

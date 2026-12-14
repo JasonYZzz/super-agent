@@ -11,7 +11,7 @@ from agentscope.tool import BackendBase, FunctionTool
 from pydantic import Field, StringConstraints, validate_call
 from sqlalchemy import delete, select, update
 
-from .records import insert_once, memory_notes
+from .records import insert_once, memory_history, memory_notes
 
 Topic = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")]
 Revision = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
@@ -144,6 +144,36 @@ class MemoryNotebook(BackendBase):
             "modified": time.time(),
         }
         async with self.engine.begin() as conn:
+            if expected_revision is not None:
+                previous = (
+                    (
+                        await conn.execute(
+                            select(memory_notes).filter_by(
+                                **self.scope, topic=topic, revision=expected_revision
+                            )
+                        )
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+                if previous:
+                    snapshot = {
+                        k: previous[k]
+                        for k in ("kind", "description", "body", "revision", "modified")
+                    }
+                    await conn.execute(
+                        insert_once(
+                            memory_history,
+                            {
+                                **self.scope,
+                                "topic": topic,
+                                "snapshot": snapshot,
+                                "modified": previous["modified"],
+                                "revision": expected_revision,
+                            },
+                            conn.dialect.name,
+                        )
+                    )
             if expected_revision is None:
                 stmt = insert_once(
                     memory_notes, {**self.scope, "topic": topic, **values}, conn.dialect.name
@@ -157,6 +187,19 @@ class MemoryNotebook(BackendBase):
             result = await conn.execute(stmt.returning(memory_notes.c.revision))
             if result.scalar_one_or_none() is None:
                 raise ValueError("Memory changed or already exists. Read the current topic first.")
+            await conn.execute(
+                insert_once(
+                    memory_history,
+                    {
+                        **self.scope,
+                        "topic": topic,
+                        "snapshot": values,
+                        "modified": values["modified"],
+                        "revision": revision,
+                    },
+                    conn.dialect.name,
+                )
+            )
         return revision
 
     @validate_call
@@ -166,6 +209,7 @@ class MemoryNotebook(BackendBase):
         async with self.engine.begin() as conn:
             if (await conn.execute(stmt)).rowcount != 1:
                 raise ValueError("Memory missing or changed. Read the current topic first.")
+            await conn.execute(delete(memory_history).filter_by(**self.scope, topic=topic))
         return "Memory deleted."
 
 

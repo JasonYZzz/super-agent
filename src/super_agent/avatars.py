@@ -8,8 +8,6 @@ from pydantic import BaseModel
 from sqlalchemy import select, update
 
 from .records import agent_avatars, insert_once
-from .team_runs import identifier
-from .ticket_review import PROFILE, ROLES
 
 CATALOG = json.loads(Path(__file__).with_name("bot_avatars.json").read_text())
 IDS = {item["id"] for item in CATALOG}
@@ -25,7 +23,7 @@ def avatar_routes(storage, engine):
     @router.get("/bot-avatars")
     async def avatars(request: Request):
         owner = request.state.principal.owner
-        choices = {identifier(PROFILE, owner, role): avatar for role, (_, avatar) in ROLES.items()}
+        choices = {}
         async with engine.connect() as conn:
             choices.update(
                 (

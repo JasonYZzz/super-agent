@@ -28,6 +28,44 @@ def memory_routes(engine):
     async def list_notes(book: Book, after: Topic | None = None):
         return await book.list_memories(after)
 
+    @routes.get("/{topic}/history")
+    async def versions(book: Book, topic: Topic):
+        from sqlalchemy import select
+
+        from .records import memory_history
+
+        async with book.engine.connect() as conn:
+            saved = list(
+                await conn.scalars(
+                    select(memory_history.c.snapshot)
+                    .filter_by(**book.scope, topic=topic)
+                    .order_by(memory_history.c.modified.desc())
+                )
+            )
+
+        if not saved:
+            try:
+                saved = [await book.note_details(topic)]
+            except FileNotFoundError:
+                pass
+        return saved
+
+    @routes.post("/{topic}/restore")
+    async def restore(book: Book, topic: Topic, revision: Revision, expected_revision: Revision):
+        from sqlalchemy import select
+
+        from .records import memory_history
+
+        async with book.engine.connect() as conn:
+            past = await conn.scalar(
+                select(memory_history.c.snapshot).filter_by(
+                    **book.scope, topic=topic, revision=revision
+                )
+            )
+        if not past:
+            raise HTTPException(404, "Memory version not found.")
+        return await save_note(book, topic, NoteInput(**past, expected_revision=expected_revision))
+
     @routes.get("/{topic}")
     async def get_note(book: Book, topic: Topic):
         try:

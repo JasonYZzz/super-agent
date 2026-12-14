@@ -336,26 +336,10 @@ def test_replica_process_crashes_with_postgres_redis(tmp_path, report_skill):
             HARNESS_DATA_DIR=str(data),
             HARNESS_DATABASE_URL=f"postgresql+asyncpg://harness@127.0.0.1:{pgport}/postgres",
             HARNESS_REDIS_URL=f"redis://127.0.0.1:{busport}/0",
-            HARNESS_TEAM_RUNS="true",
             HARNESS_REPORT_SKILL_DIR=str(report_skill),
             HARNESS_REPORT_PYTHON=sys.executable,
             SILICONFLOW_API_KEY="offline-fixture",
         )
-
-        # Stall only this test's second CSV inside the provider, after its dispatch CAS.
-        (tmp_path / "crash_demo.py").write_text(
-            "import asyncio\nfrom pathlib import Path\n"
-            "from super_agent.demo import build_demo_app\nfrom super_agent.demo_model import DemoModel\n"
-            "original = DemoModel._call_api\n"
-            "async def delayed(self, model, messages, **kwargs):\n"
-            "    if 'crash-marker' in str(messages[-1].content):\n"
-            "        role = messages[0].content[0].text.splitlines()[0].split('/')[-1]\n"
-            "        with Path('calls-' + role).open('a') as f: f.write('called\\n')\n"
-            "        await asyncio.sleep(90)\n"
-            "    return await original(self, model, messages, **kwargs)\n"
-            "DemoModel._call_api = delayed\n"
-        )
-        env["HARNESS_TEAM_CALL_TIMEOUT"] = "5"
 
         def server():
             address = port()
@@ -364,7 +348,7 @@ def test_replica_process_crashes_with_postgres_redis(tmp_path, report_skill):
                     sys.executable,
                     "-m",
                     "uvicorn",
-                    "crash_demo:build_demo_app",
+                    "super_agent.demo:build_demo_app",
                     "--factory",
                     "--host",
                     "127.0.0.1",
@@ -388,92 +372,6 @@ def test_replica_process_crashes_with_postgres_redis(tmp_path, report_skill):
 
         first, a = server()
         second, b = server()
-        # Both processes see the same owner, immutable member receipts and pending approval.
-        home = a.post("/assistant").raise_for_status().json()
-        credential = (
-            a.post("/credential/", json={"data": {"type": "harness_demo", "name": "team"}})
-            .raise_for_status()
-            .json()
-        )
-        a.patch(
-            "/sessions/" + home["session_id"],
-            params={"agent_id": home["agent_id"]},
-            json={
-                "chat_model_config": {
-                    "model": "demo",
-                    "credential_id": credential["credential_id"],
-                    "type": "harness_demo_model",
-                    "parameters": {},
-                }
-            },
-        ).raise_for_status()
-        source = (
-            a.post(
-                "/run-inputs",
-                files={
-                    "file": ("tickets.csv", b"ticket_id,expected,actual,evidence\nX,5,4,receipt")
-                },
-            )
-            .raise_for_status()
-            .json()
-        )
-        message = {
-            "session_id": home["session_id"],
-            "request_id": "shared-team",
-            "text": "review",
-            "attachments": [source],
-            "team_profile": "ticket-review-v1",
-        }
-        from concurrent.futures import ThreadPoolExecutor
-
-        with ThreadPoolExecutor(2) as pool:
-            responses = list(
-                pool.map(
-                    lambda api: (
-                        api.post("/assistant/messages", json=message).raise_for_status().json()
-                    ),
-                    (a, b),
-                )
-            )
-        team_id = responses[0]["id"]
-        assert responses[1]["id"] == team_id
-        for _ in range(160):
-            review = b.get("/runs/" + team_id).raise_for_status().json()
-            if review["reason"] == "team_approval":
-                break
-            time.sleep(0.1)
-        assert review["reason"] == "team_approval", review
-        assert review["usage"]["model_calls"] == 2
-        expected_draft = a.get(f"/runs/{team_id}/draft").raise_for_status().content
-        session = (
-            a.post(
-                "/sessions/",
-                json={
-                    "agent_id": home["agent_id"],
-                    "chat_model_config": {
-                        "model": "demo",
-                        "credential_id": credential["credential_id"],
-                        "type": "harness_demo_model",
-                        "parameters": {},
-                    },
-                },
-            )
-            .raise_for_status()
-            .json()
-        )
-        crash = {
-            **message,
-            "session_id": session["session_id"],
-            "text": "crash-marker",
-            "request_id": "interrupted-members",
-        }
-        interrupted = a.post("/assistant/messages", json=crash).raise_for_status().json()["id"]
-        markers = [tmp_path / ("calls-" + role) for role in ("evidence", "accounting")]
-        for _ in range(100):
-            if all(p.is_file() for p in markers):
-                break
-            time.sleep(0.1)
-        assert all(p.is_file() for p in markers)
         digest = (
             a.post("/run-inputs", files={"file": ("sample.csv", b"offline")})
             .raise_for_status()
@@ -506,24 +404,6 @@ def test_replica_process_crashes_with_postgres_redis(tmp_path, report_skill):
             time.sleep(0.1)
         assert (job / "exit.json").is_file()
         _, recovered = server()
-        for _ in range(150):
-            uncertain = recovered.get("/runs/" + interrupted).raise_for_status().json()
-            if uncertain["state"] == "waiting_reconciliation":
-                break
-            time.sleep(0.1)
-        assert {m["state"] for m in uncertain["team"]["members"]} == {"unknown"}
-        assert all(p.read_text().splitlines() == ["called"] for p in markers)
-        approval = {"version": review["version"], "request_id": "publish-once"}
-        for _ in range(2):
-            recovered.post(f"/runs/{team_id}/approve", json=approval).raise_for_status()
-        assert (
-            recovered.get(f"/runs/{team_id}/files", params={"path": "ticket-review.md"})
-            .raise_for_status()
-            .content
-            == expected_draft
-        )
-        team_events = recovered.get(f"/runs/{team_id}/events").raise_for_status().json()
-        assert sum(e["state"] == "succeeded" for e in team_events) == 1
         for _ in range(140):
             if recovered.get("/runs/" + rid).json()["state"] == "succeeded":
                 break
@@ -885,7 +765,7 @@ async def test_chat_skill_uses_native_tool_approval_and_receipt(tmp_path, monkey
             )
         ).raise_for_status()
         done = await wait(client, row["id"], {"succeeded"})
-        assert {"AskUser", "lookup_ticket", "weather_forecast", "publish_report"} <= seen
+        assert {"AskUser", "weather_forecast", "publish_report"} <= seen
         assert done["result"]["evidence"][1]["source"].startswith("observation/")
         (path,) = done["result"]["delivery"]
         assert (
@@ -1346,7 +1226,8 @@ async def test_plain_chat_ends_with_the_models_final_text(tmp_path, monkeypatch)
             "origin": "reply",
         }
         assert done["usage"]["model_calls"] == 2 and done["usage"]["tool_calls"] == 1
-        assert done["limits"] == {"rounds": 16, "tokens": 600_000}
+        # Ordinary conversation runs until it is delivered: there is no budget to show or pause on.
+        assert done["policy"] == "autonomous" and done["limits"] == {"rounds": None, "tokens": None}
         assert "做完直接给出最终回答" in prompts[-1] and "需要验收交付" not in prompts[-1]
         # An empty session workspace is stated rather than left for the model to search for.
         assert "该目录目前没有项目文件" in prompts[-1]
@@ -1485,13 +1366,14 @@ async def test_tool_task_runs_in_one_reply_and_only_pauses_on_budget(tmp_path, m
         assert done["usage"]["model_calls"] == 12 and done["usage"]["tool_calls"] == 11
         # The one reply re-sent more than the former 32K per-reply budget and was still not cut off.
         assert done["usage"]["input_tokens"] > 32_000
-        assert done["tokens"] < done["limits"]["tokens"]
+        assert done["limits"] == {"rounds": None, "tokens": None}
         trail = await details(client, row["id"])
         assert not [d for d in trail if "预算" in d or "续跑" in d]
         assert (Path(workdir) / "steps.txt").read_text().splitlines() == wanted
 
-    # About 4K weighted tokens per call here: one budget covers roughly seven calls, an extension the rest.
-    async with running(Settings(data_dir=tmp_path / "small", run_token_budget=30_000)) as (app, client):
+    # About 5.5K weighted tokens per call here: one budget covers roughly seven calls, an extension
+    # covers the rest.
+    async with running(Settings(data_dir=tmp_path / "small", run_token_budget=40_000, run_auto_extensions=0)) as (app, client):
         home, workdir = await prepare(client)
         row = await send(client, home, "steps", "分十步记录步骤，然后读出来")
         paused = await wait(client, row["id"], {"waiting_user"})
@@ -1522,6 +1404,162 @@ async def test_tool_task_runs_in_one_reply_and_only_pauses_on_budget(tmp_path, m
         assert resumed["round"] == 2 and resumed["result"]["conclusion"] == "全部完成，共 10 步。"
         assert "现已追加预算" in prompts[-1] and "不要重复之前已经输出过的文字" in prompts[-1]
         assert (Path(workdir) / "steps.txt").read_text().splitlines() == wanted
+
+    async with running(Settings(data_dir=tmp_path / "auto", run_token_budget=40_000)) as (_, client):
+        home, workdir = await prepare(client)
+        row = await send(client, home, "auto", "分十步记录步骤，然后读出来")
+        done = await wait(client, row["id"], {"succeeded", "waiting_user"})
+        assert done["state"] == "succeeded" and done["round"] == 2
+        assert (Path(workdir) / "steps.txt").read_text().splitlines() == wanted
+
+
+@pytest.mark.parametrize(
+    ("mode", "tool", "outcome"),
+    [
+        ("bypass", "Bash", "done"),
+        ("accept_edits", "Write", "done"),
+        ("explore", "Bash", "refused"),
+        ("dont_ask", "Bash", "refused"),
+        ("accept_edits", "Bash", "asking"),
+    ],
+)
+async def test_switching_mode_rechecks_the_call_a_task_waits_on(
+    tmp_path, monkeypatch, mode, tool, outcome
+):
+    """The confirmation a task waits on follows the mode the user picks while it waits."""
+    from super_agent.demo_model import DemoModel
+    from super_agent.identity import owner_id
+
+    workdir = ""
+
+    async def model(self, model_name, messages, **kwargs):
+        done = receipts(messages)
+        passed = [b for b in done if b.state == "success"]
+        if [b for b in done if b.state != "success"]:
+            block = TextBlock(text="操作被拒绝。")
+        elif passed:
+            block = TextBlock(text="已完成。")
+        elif tool == "Write":
+            block = invoke("Write", file_path=f"{workdir}/notes.txt", content="hello")
+        else:
+            block = invoke("Bash", command="echo hello >> notes.txt")
+        return answer(block)
+
+    monkeypatch.setattr(DemoModel, "_call_api", model)
+    async with running(Settings(data_dir=tmp_path)) as (app, client):
+        home = await assistant(client)
+        ids = {"agent_id": home["agent_id"], "session_id": home["session_id"]}
+        workdir = (
+            (await client.get("/workspace/status", params=home)).raise_for_status().json()["workdir"]
+        )
+        row = await send(client, home, "switch", "写一份笔记")
+        paused = await wait(client, row["id"], {"waiting_user"})
+        assert paused["reason"] == "approval"
+        path = "/sessions/" + home["session_id"]
+        (
+            await client.patch(path, params=ids, json={"permission_mode": mode})
+        ).raise_for_status()
+        if outcome == "asking":
+            # The new mode still asks for this call: the card stays, and answering it still works.
+            await asyncio.sleep(2)
+            current = (await client.get("/runs/" + row["id"])).raise_for_status().json()
+            assert (current["state"], current["reason"]) == ("waiting_user", "approval")
+            owner = owner_id("local", "development", "operator")
+            record = await app.state.storage.get_session(owner, ids["agent_id"], ids["session_id"])
+            asking = [
+                c
+                for m in record.state.context
+                for c in m.get_content_blocks("tool_call")
+                if c.state == "asking"
+            ]
+            assert [c.name for c in asking] == ["Bash"]
+            event = {
+                "type": "USER_CONFIRM_RESULT",
+                "reply_id": record.state.reply_id,
+                "confirm_results": [
+                    {"confirmed": True, "tool_call": c.model_dump(mode="json")} for c in asking
+                ],
+            }
+            (await client.post("/chat/", json={**ids, "input": event})).raise_for_status()
+        done = await wait(client, row["id"], {"succeeded"})
+        assert done["result"]["conclusion"] == ("操作被拒绝。" if outcome == "refused" else "已完成。")
+        history = (await client.get(path + "/messages", params=ids)).json()["messages"]
+        results = [
+            block
+            for msg in history
+            for block in msg["content"]
+            if block["type"] == "tool_result"
+        ]
+        wanted = "denied" if outcome == "refused" else "success"
+        assert [block["state"] for block in results] == [wanted]
+        if outcome == "refused":
+            assert mode in str(results[0]["output"]) and not (Path(workdir) / "notes.txt").exists()
+        else:
+            assert (Path(workdir) / "notes.txt").read_text().strip() == "hello"
+
+
+async def test_switching_mode_while_the_answer_runs_leaves_the_reply_alone(tmp_path, monkeypatch):
+    """Allowing the card and switching the mode at once must not disturb the running reply."""
+    from super_agent.demo_model import DemoModel
+
+    steps = 3
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def model(self, model_name, messages, **kwargs):
+        passed = [b for b in receipts(messages) if b.state == "success"]
+        if passed:
+            # The second call only happens once the user's answer has resumed the reply.
+            entered.set()
+            await release.wait()
+        if len(passed) < steps:
+            block = invoke("Bash", command=f"echo step {len(passed) + 1} >> steps.txt")
+        else:
+            block = TextBlock(text=f"全部完成，共 {steps} 步。")
+        return answer(block)
+
+    monkeypatch.setattr(DemoModel, "_call_api", model)
+    async with running(Settings(data_dir=tmp_path)) as (app, client):
+        from super_agent.identity import owner_id
+
+        home = await assistant(client)
+        ids = {"agent_id": home["agent_id"], "session_id": home["session_id"]}
+        workdir = (
+            (await client.get("/workspace/status", params=home)).raise_for_status().json()["workdir"]
+        )
+        row = await send(client, home, "steps", "分三步记录步骤")
+        await wait(client, row["id"], {"waiting_user"})
+        owner = owner_id("local", "development", "operator")
+        record = await app.state.storage.get_session(owner, ids["agent_id"], ids["session_id"])
+        asking = [
+            c
+            for m in record.state.context
+            for c in m.get_content_blocks("tool_call")
+            if c.state == "asking"
+        ]
+        event = {
+            "type": "USER_CONFIRM_RESULT",
+            "reply_id": record.state.reply_id,
+            "confirm_results": [{"confirmed": True, "tool_call": c.model_dump(mode="json")} for c in asking],
+        }
+        (await client.post("/chat/", json={**ids, "input": event})).raise_for_status()
+        await asyncio.wait_for(entered.wait(), 10)
+        path = "/sessions/" + home["session_id"]
+        (
+            await client.patch(path, params=ids, json={"permission_mode": "bypass"})
+        ).raise_for_status()
+        release.set()
+        done = await wait(client, row["id"], {"succeeded"})
+        assert done["result"]["conclusion"] == "全部完成，共 3 步。"
+        assert (Path(workdir) / "steps.txt").read_text().splitlines() == [
+            f"step {i}" for i in range(1, steps + 1)
+        ]
+        history = (await client.get(path + "/messages", params=ids)).json()["messages"]
+        assert [
+            block["state"]
+            for msg in history
+            for block in msg["content"]
+            if block["type"] == "tool_result"
+        ] == ["success"] * steps
 
 
 async def test_skill_without_acceptance_runs_like_plain_work(tmp_path, monkeypatch):
@@ -1690,3 +1728,85 @@ async def test_builtin_assistant_prompt_follows_the_service_template(tmp_path):
             current = await app.state.storage.get_agent(owner, home["agent_id"])
             assert current.data.system_prompt == wanted
         assert current.data.name == "通用助手"
+
+
+async def test_group_report_approval_and_restart(tmp_path, report_skill, monkeypatch):
+    """A07 / F09. Only the private Run can take a credential or return the file."""
+    import hashlib
+
+    from test_collaboration import current, post
+    from test_groups import key, make, path
+    from test_groups import send as group_post
+
+    from super_agent.run_credentials import KEY_NAME
+
+    monkeypatch.delenv(KEY_NAME, raising=False)
+    cfg = Settings(
+        data_dir=tmp_path / "data",
+        group_mode="on",
+        report_skill_dir=report_skill,
+        report_python=sys.executable,
+    )
+    async with running(cfg) as (_, c):
+        g = await make(c, mode="mentions")
+        f = (
+            (await c.post(path(g) + "/assets", files={"file": ("test.csv", b"test")}))
+            .raise_for_status()
+            .json()
+        )
+        p = await group_post(c, g, "讨论材料", [f["id"]])
+        item = await post(
+            c,
+            "/workbench/posts/" + p["post_id"] + "/assign",
+            revision=1,
+            goal="生成报告，领域：睡眠",
+            skill=REPORT,
+            files=[f["id"]],
+            member_id=g["members"][0]["id"],
+        )
+        job = await current(c, item["id"], {"waiting_user"})
+        rid = job["run"]
+        row = await wait(c, rid, {"waiting_user"})
+        assert row["reason"] == "consent"
+        url = "/workbench/items/" + item["id"]
+        body = {"request_id": key(), "version": job["version"], "run_id": rid}
+        assert (await c.patch(url, json=dict(body, action="assign"))).status_code == 409
+        (
+            await c.patch(
+                url, json=dict(body, action="comment", attachments=[f["id"]], note="仅评论")
+            )
+        ).raise_for_status()
+        value = "sk-" + key()
+        (
+            await c.post(
+                f"/runs/{rid}/credential", json={"version": row["version"], "value": value}
+            )
+        ).raise_for_status()
+        assert value not in (await c.get("/workbench/items")).text
+        await post(
+            c,
+            "/assistant/messages",
+            session_id=job["session"],
+            agent_id=job["agent"],
+            reply_to=rid,
+            text="同意本次远程处理及可能产生的费用。",
+        )
+        done = await wait(c, rid, {"succeeded"})
+        job = await current(c, item["id"], {"succeeded"})
+        assert job["comments"][0]["attachments"][0]["sha256"] == f["sha256"]
+        body.update(request_id=key(), version=job["version"], action="publish", note="查验原件")
+        (await c.patch(url, json=body)).raise_for_status()
+    async with running(cfg) as (_, c):
+        (await c.patch(url, json=body)).raise_for_status()
+        job = await current(c, item["id"], {"succeeded"})
+        (receipt,) = job["publications"]
+        raw = (
+            (await c.get(f"/runs/{rid}/files", params={"path": "summary.md"}))
+            .raise_for_status()
+            .content
+        )
+        assert (
+            hashlib.sha256(raw).hexdigest()
+            == receipt["files"]["summary.md"]
+            == done["result"]["files"]["summary.md"]
+        )

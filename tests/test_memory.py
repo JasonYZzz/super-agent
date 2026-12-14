@@ -20,7 +20,7 @@ async def test_memory_scope_revisions_and_lifecycle(tmp_path):
         second = (await create(client))["agent_id"]
         memory = ScopedAgenticMemory(app.state.engine, "viewer", first, True)
         book = memory.notebook
-        args = ("format", "feedback", "工单报告格式", "先列差异表")
+        args = ("format", "feedback", "项目简报格式", "先列差异表")
         revision = await book.save_memory(*args)
         assert "format.md" in await memory.on_system_prompt(None, "")
         with pytest.raises(ValueError):
@@ -28,7 +28,7 @@ async def test_memory_scope_revisions_and_lifecycle(tmp_path):
 
         class Selector:
             async def generate_structured_output(self, messages, structured_model):
-                assert "工单报告格式" in messages[-1].get_text_content()
+                assert "项目简报格式" in messages[-1].get_text_content()
                 return SimpleNamespace(content={"selected_files": ["format.md"]})
 
         assert args[-1] in await memory._retrieve_relevant_files(

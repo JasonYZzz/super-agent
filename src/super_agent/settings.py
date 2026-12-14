@@ -1,8 +1,17 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class PluginSettings(BaseModel):
+    """Where an interactive plugin's skill and its interpreter live."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    skill_dir: Path
+    python: Path
 
 
 class Settings(BaseSettings):
@@ -28,21 +37,50 @@ class Settings(BaseSettings):
         Literal["default", "explore", "accept_edits", "dont_ask", "bypass"], ...
     ] = ("default", "accept_edits", "explore", "bypass", "dont_ask")
     token_budget: int = Field(default=1_000_000, gt=0)
-    team_runs: bool = False
     team_timeout: int = Field(default=7 * 86400, gt=0)
     team_call_timeout: int = Field(default=180, gt=0)
     team_concurrency: int = Field(default=4, ge=2, le=64)
+    group_mode: Literal["off", "readonly", "on"] = "off"
+    group_automations: bool = False
+    group_sharing: bool = False
+    group_connectors: list[Literal["slack","github","linear","google","webhook"]] = []
+    group_remote: bool = False
+    group_relay: bool = True
+    group_assignments: bool = True
+    group_code_source: Path | None = None
+    group_snapshot_bytes: int = Field(default=33554432, gt=0)
+    group_owners: list[str] = Field(default_factory=list)
     core_runs: bool = True
     run_max_replies: int = Field(default=16, gt=0)
     run_token_budget: int = Field(default=600_000, gt=0)
+    run_auto_extensions: int = Field(default=4, ge=0)
     run_cache_weight: float = Field(default=0.2, ge=0, le=1)
     run_soft_ratio: float = Field(default=0.7, ge=0, le=1)
     run_continuation_limit: int = Field(default=2, ge=0)
     run_timeout: int = Field(default=14400, gt=0)
+    # How an ordinary conversation may spend: until delivered, or within the budgets above.
+    run_policy: Literal["autonomous", "capped"] = "autonomous"
+    # An autonomous run stops asking for progress after this many rounds without new work.
+    run_stall_rounds: int = Field(default=3, ge=1)
+    # How often an answer cut by the output limit is written on before what exists is returned.
+    run_length_continuations: int = Field(default=2, ge=0)
+    # Off, the assistant's sessions keep AgentScope's own compression of the record.
+    context_engine: bool = True
+    # Shares of the input capacity, after the output reserve, where the context engine acts.
+    context_trim_ratio: float = Field(default=0.8, gt=0, le=1)
+    context_compress_ratio: float = Field(default=0.92, gt=0, le=1)
+    context_target_ratio: float = Field(default=0.55, gt=0, le=1)
+    context_output_reserve: int = Field(default=8192, ge=0)
+    context_margin: int = Field(default=1024, ge=0)
+    # A route without a model card is assumed to have at most this window and this output.
+    context_unknown_window: int = Field(default=0, ge=0)
+    context_unknown_output: int = Field(default=8192, ge=0)
     report_skill_dir: Path | None = None
     report_python: Path | None = None
     ppt_skill_dir: Path | None = None
     ppt_python: Path | None = None
+    # JSON object keyed by plugin id, e.g. {"ppt-master": {"skill_dir": ..., "python": ...}}
+    plugins: dict[str, PluginSettings] = {}
     download_secret: SecretStr | None = None
     oidc_issuer: str | None = None
     oidc_audience: str | None = None
@@ -86,6 +124,10 @@ class Settings(BaseSettings):
                 raise ValueError("specify individual production UI origins")
         if self.workspace == "local" and self.grants_file:
             raise ValueError("cross-owner sharing requires isolated workspaces")
+        if not self.context_target_ratio < self.context_trim_ratio < self.context_compress_ratio:
+            raise ValueError(
+                "context ratios must satisfy target < trim < compress"
+            )
         return self
 
     @property

@@ -22,11 +22,16 @@ from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
+from .assistant_workspace import assistant_workspace_routes
 from .avatars import avatar_routes
 from .boundary import ServiceBoundary
 from .composer import composer_routes
+from .context_engine import ContextEngine
 from .demo_model import DemoCredential
 from .exports import export_routes
+from .groups.api import group_routes
+from .groups.dispatch import Dispatcher
+from .groups.store import initialize_schema, schema_ready
 from .hubs import ClawSkillHub
 from .identity import FileSharingPolicy, Identity
 from .imports import import_routes
@@ -34,13 +39,18 @@ from .library import library_routes
 from .memory import ScopedAgenticMemory
 from .memory_api import memory_routes
 from .model_catalog import DASHSCOPE_PROVIDER, CatalogResponse, dashscope_catalog
+from .office_preview import office_routes
 from .permissions import LivePermissions, SessionStorage
+from .plugin_api import plugin_routes
+from .plugin_host import PluginTools, load_plugins
 from .plugins import WorkspaceTools
+from .projects import execution, local_projects, project_routes
 from .records import bindings, metadata, service_engine
 from .run_api import run_routes
 from .run_tools import RunTools
 from .runs import CoreRuns
 from .settings import Settings
+from .workbench import workbench_routes
 from .workspaces import BoundWorkspaces, make_manager
 
 
@@ -110,26 +120,46 @@ def build_app(
             else []
         )
 
-    core = CoreRuns(cfg, engine, storage, manager, message_bus, secret)
+    plugins = load_plugins(cfg)
+    core = CoreRuns(cfg, engine, storage, manager, message_bus, secret, plugins)
+
+    group_worker = Dispatcher(core)
 
     async def middlewares(user_id, agent_id, session_id, workspace):
         run = await core.store.one(owner=user_id, active_session=session_id)
         permissions = LivePermissions(storage, user_id, agent_id, session_id)
         trace = [TracingMiddleware()] if cfg.trace else []
+        assistant = agent_id == core.assistant_id(user_id)
         if run and not run["data"]["request"].get("conversation"):
-            # The legacy evidenced-analysis run keeps its restricted tool set.
+            # The legacy evidenced-analysis run keeps its restricted tool set and its own limits.
             tools = RunTools(run, core, workspace)
             return [permissions, tools, *trace, core.guard(run, tools)]
-        chain = [WorkspaceTools(engine, user_id, session_id, workspace)]
+        tools = RunTools(run, core, workspace) if run else None
+        chain = [WorkspaceTools(engine, user_id, session_id, workspace, tools.outputs if tools else None)]
         if cfg.agentic_memory:
             chain.append(ScopedAgenticMemory(engine, user_id, agent_id, cfg.memory_async_retrieval))
         chain.extend(trace)
-        tools = RunTools(run, core, workspace) if run else None
         if tools:
             chain.insert(0, tools)
-        # Every interactive agent gets the same guard: the task's remaining budget for a run,
-        # otherwise a ceiling that only stops a runaway reply.
-        return [permissions, *chain, core.guard(run, tools)]
+        if (
+            plugins
+            and run
+            and run["data"]["request"].get("conversation")
+            and not run["data"].get("team")
+        ):
+            # A plugin's cards are answered in the chat that owns the run.
+            chain.insert(0, PluginTools(plugins, execution(workspace)))
+        # The assistant's session has one installer of the model window, outside the tracer so
+        # the trace shows what was really sent. Other agents, and the assistant when the engine
+        # is switched off, keep the framework's own compression of the record.
+        window = (
+            [ContextEngine(core, run, tools, (user_id, agent_id, session_id))]
+            if assistant and cfg.context_engine
+            else []
+        )
+        # Every interactive agent is metered the same way: a capped run's remaining budget bounds
+        # its reply, a turn of another agent keeps a runaway ceiling, autonomous work has neither.
+        return [*window, permissions, *chain, *trace, core.guard(run, tools, assistant)]
 
     knowledge_manager = blob_store = None
     if cfg.local_rag:
@@ -169,10 +199,13 @@ def build_app(
                 if cfg.environment == "local":
                     async with engine.begin() as conn:
                         await conn.run_sync(metadata.create_all)
+                        await initialize_schema(conn)
                 await core.start(native)
                 try:
+                    await group_worker.start()
                     yield
                 finally:
+                    await group_worker.close()
                     await core.stop()
         finally:
             if pool is not None:
@@ -187,6 +220,8 @@ def build_app(
             async with asyncio.timeout(2):
                 async with engine.connect() as conn:
                     await conn.execute(select(bindings.c.workspace).limit(1))
+                    if cfg.group_mode != "off" and not await schema_ready(conn):
+                        return Response(status_code=503)
                 await message_bus.is_locked("harness:readiness")
         except (TimeoutError, OSError, RedisError, SQLAlchemyError):
             return Response(status_code=503)
@@ -223,12 +258,19 @@ def build_app(
             )
         return CatalogResponse(models=models, total=len(models))
 
+    app.include_router(group_routes(core, group_worker))
     app.include_router(avatar_routes(storage, engine))
     app.include_router(run_routes(core))
+    app.include_router(office_routes())
+    app.include_router(workbench_routes(core))
+    app.include_router(assistant_workspace_routes(core))
+    app.include_router(project_routes(core))
     app.include_router(composer_routes(storage, manager, engine))
     app.include_router(export_routes(storage, manager, engine, secret))
     app.include_router(library_routes(storage, manager, cfg.allowed_stdio_commands))
     app.include_router(import_routes(storage, manager, engine, native.state.skill_hubs))
+    if plugins:
+        app.include_router(plugin_routes(storage, manager, plugins, core))
     if cfg.agentic_memory:
         app.include_router(memory_routes(engine))
     identity = Identity(cfg)
@@ -238,6 +280,7 @@ def build_app(
         storage=storage,
         runs=core.store,
         session_modes=cfg.session_permission_modes,
+        core=core,
     )
     if cfg.allowed_origins:
         app.add_middleware(
@@ -266,12 +309,20 @@ def build_app(
                 "live_permission_mode": True,
                 "session_permission_modes": list(cfg.session_permission_modes),
                 "workspace_exports": True,
+                "projects": True,
+                "local_projects": local_projects(cfg),
                 "agentic_memory": cfg.agentic_memory,
                 "library_import": True,
                 "composer_references": True,
                 "assistant_chat": True,
+                "workbench": True,
+                "workbench_tasks": True,
+                "assistant_workspace": True,
+                "group_protocol": 1,
                 "core_runs": cfg.core_runs,
-                "team_runs": cfg.core_runs and cfg.team_runs,
+                "role_delegation": True,
+                "conversation_outputs": True,
+                "message_edits": True,
                 "bot_avatars": True,
                 "managed_report": bool(
                     cfg.report_skill_dir and cfg.report_python and cfg.workspace == "local"
@@ -279,6 +330,9 @@ def build_app(
                 "scheduler_running_on_instance": cfg.scheduler,
                 "knowledge_base_enabled": knowledge_manager is not None,
                 "persistent_confirmation_rules": True,
+                "plugins": sorted(plugins),
+                "run_policy": cfg.run_policy,
+                "context_engine": cfg.context_engine,
             }
             schema["paths"] = {
                 p: v for p, v in schema["paths"].items() if not p.startswith("/sop/")

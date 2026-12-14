@@ -22,6 +22,7 @@ def owner_id(issuer: str, tenant: str, subject: str) -> str:
 class Principal:
     owner: str
     admin: bool
+    tenant: str | None = None
 
 
 class Identity:
@@ -73,6 +74,7 @@ class Identity:
         return Principal(
             owner_id(claims["iss"], tenant, claims["sub"]),
             isinstance(scopes, str) and "harness.admin" in scopes.split(),
+            owner_id(claims["iss"],tenant,""),
         )
 
 

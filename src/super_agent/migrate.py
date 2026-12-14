@@ -5,6 +5,7 @@ import asyncio
 from agentscope.app.storage import AsyncSQLAlchemyStorage
 from sqlalchemy import inspect
 
+from .groups.store import initialize_schema
 from .records import metadata, service_engine
 from .settings import Settings
 
@@ -30,6 +31,7 @@ async def migrate(cfg):
             engine.begin() as conn,
         ):
             await conn.run_sync(metadata.create_all)
+            await initialize_schema(conn)
     finally:
         await engine.dispose()
 

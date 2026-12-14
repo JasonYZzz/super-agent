@@ -145,12 +145,16 @@ def export_routes(storage, workspaces, engine, secret):
             raise HTTPException(409, "Committed report could not be verified") from exc
         return Response(
             data,
-            media_type="text/plain; charset=utf-8",
+            media_type="text/plain; charset=utf-8"
+            if path.endswith(".md")
+            else "application/octet-stream",
             headers={
                 "Cache-Control": "no-store",
                 "X-Content-Type-Options": "nosniff",
                 "ETag": f'"{record["digest"]}"',
-                "Content-Disposition": 'attachment; filename="report.md"' if download else "inline",
+                "Content-Disposition": f'attachment; filename="report{PurePosixPath(path).suffix}"'
+                if download
+                else "inline",
             },
         )
 

@@ -1,7 +1,6 @@
 """Offline acceptance: real HTTP, service restarts and an offline snapshot restore and the native HITL protocol."""
 
 import argparse
-import asyncio
 import hashlib
 import json
 import os
@@ -15,10 +14,6 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
-from sqlalchemy.ext.asyncio import create_async_engine
-
-from .identity import owner_id
-from .records import insert_once, tickets
 
 
 def build_demo_app():
@@ -28,16 +23,34 @@ def build_demo_app():
 
 
 @contextmanager
-def server(directory, *, web_ui=False, local_rag=True, team_runs=False):
+def server(
+    directory,
+    *,
+    web_ui=False,
+    local_rag=True,
+    scheduler=False,
+    groups=False,
+    extensions=False,
+    ui_origin="http://127.0.0.1:5173",
+):
+    """A throwaway service on a spare port. ``ui_origin`` is the dev server it admits."""
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
         sock.listen()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HARNESS_", "OTEL_"))}
         env["HARNESS_DATA_DIR"] = str(directory)
-        env["HARNESS_TEAM_RUNS"] = str(team_runs).lower()
+        if groups:
+            env["HARNESS_GROUP_MODE"] = "on"
+        if groups and extensions:
+            env.update(
+                HARNESS_GROUP_AUTOMATIONS="true",
+                HARNESS_GROUP_CONNECTORS='["slack","github","linear","webhook","google"]',
+                HARNESS_GROUP_REMOTE="true",
+            )
+        env["HARNESS_SCHEDULER"] = str(scheduler).lower()
         if web_ui:
-            env["HARNESS_ALLOWED_ORIGINS"] = '["http://127.0.0.1:5173"]'
+            env["HARNESS_ALLOWED_ORIGINS"] = json.dumps([ui_origin])
             env["HARNESS_LOCAL_RAG"] = str(local_rag).lower()
         with (directory / "server.log").open("a") as log:
             proc = subprocess.Popen(
@@ -81,27 +94,6 @@ def server(directory, *, web_ui=False, local_rag=True, team_runs=False):
                     proc.wait()
 
 
-async def seed(directory):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{directory / 'service.sqlite3'}")
-    try:
-        async with engine.begin() as conn:
-            await conn.execute(
-                insert_once(
-                    tickets,
-                    {
-                        "owner": owner_id("local", "development", "operator"),
-                        "number": "DEMO-1",
-                        "description": "配送异常，需要核对签收单",
-                        "status": "open",
-                        "revision": 1,
-                    },
-                    conn.dialect.name,
-                )
-            )
-    finally:
-        await engine.dispose()
-
-
 def post(client, path, payload, **kwargs):
     response = client.post(path, json=payload, **kwargs)
     if response.is_error:
@@ -120,8 +112,7 @@ def wait_state(client, ids, expected):
 
 
 def provision(client, directory):
-    asyncio.run(seed(directory))
-    template = Path(__file__).with_name("templates") / "ticket-agent.v1.json"
+    template = Path(__file__).with_name("templates") / "project-assistant.v1.json"
     aid = post(client, "/agent/", json.loads(template.read_text()))["agent_id"]
     cid = post(client, "/credential/", {"data": {"type": "harness_demo", "name": "Offline"}})[
         "credential_id"
@@ -131,7 +122,7 @@ def provision(client, directory):
         "/sessions/",
         {
             "agent_id": aid,
-            "name": "本地工单",
+            "name": "项目进展",
             "chat_model_config": {
                 "credential_id": cid,
                 "model": "demo",
@@ -163,7 +154,7 @@ def run(directory):
                 "input": {
                     "name": "operator",
                     "role": "user",
-                    "content": [{"type": "text", "text": "核对工单并生成报告"}],
+                    "content": [{"type": "text", "text": "整理项目进展并生成简报。会议记录：客户端联调推迟到周五。"}],
                 },
             },
         )
@@ -210,7 +201,7 @@ def run(directory):
             .content
         )
         digest = hashlib.sha256(data).hexdigest()
-        if path.split("/")[-1] != digest + ".md" or "DEMO-1" not in data.decode():
+        if path.split("/")[-1] != digest + ".md" or "客户端联调" not in data.decode():
             raise RuntimeError("Report verification failed")
         wait_state(client, ids, "idle")
         messages = client.get(f"/sessions/{sid}/messages", params={"agent_id": aid}).json()
@@ -273,6 +264,16 @@ def run(directory):
     return result
 
 
+def startup_command(directory):
+    """Serves a prepared directory interactively, with the offline project assistant."""
+    return (
+        "HARNESS_GROUP_MODE=on HARNESS_ALLOWED_ORIGINS='[\"http://127.0.0.1:5173\"]' HARNESS_LOCAL_RAG=true HARNESS_SCHEDULER=true "
+        f"HARNESS_DATA_DIR='{directory}' "
+        "uv run --frozen --extra local-rag uvicorn super_agent.demo:build_demo_app "
+        "--factory --host 127.0.0.1 --port 8000 --no-proxy-headers --no-access-log"
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=Path(".runtime/acceptance"))
@@ -286,11 +287,7 @@ def main():
             ids = provision(client, directory)
         (directory / "session.json").write_text(json.dumps(ids, indent=2))
         print(json.dumps(ids, indent=2))
-        print(
-            "HARNESS_ALLOWED_ORIGINS='[\"http://127.0.0.1:5173\"]' HARNESS_LOCAL_RAG=true "
-            f"HARNESS_DATA_DIR='{directory}' uv run --frozen --extra local-rag uvicorn super_agent.demo:build_demo_app "
-            "--factory --host 127.0.0.1 --port 8000 --no-proxy-headers --no-access-log"
-        )
+        print(startup_command(directory))
     else:
         print(json.dumps(run(directory), ensure_ascii=False, indent=2))
 

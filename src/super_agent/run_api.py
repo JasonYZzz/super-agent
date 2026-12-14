@@ -15,10 +15,12 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from .conversation import send_turn
-from .run_credentials import credential_requested, run_cipher
-from .run_files import REPORT, digest, freeze, inside
+from .message_edits import MessageEdit, edit_message
+from .policy import policy_of
+from .run_credentials import contains_credential, credential_requested, run_cipher
+from .run_files import REPORT, delivery_path, digest, freeze, inside
 from .run_store import TERMINAL
-from .runs import ChatTurn, Control, NewRun, body_hash, pending_items, public
+from .runs import ChatTurn, Control, NewRun, body_hash, pending_items, public, revisable
 from .team_runs import reviewable
 
 
@@ -48,6 +50,13 @@ def run_routes(core):
     async def message(request: Request, body: ChatTurn):
         try:
             return public(await send_turn(core, request.state.principal.owner, body))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @router.post("/assistant/edits", status_code=202)
+    async def edit(request: Request, body: MessageEdit):
+        try:
+            return public(await edit_message(core, request.state.principal.owner, body))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
@@ -82,10 +91,18 @@ def run_routes(core):
             raise HTTPException(422, str(exc)) from exc
 
     @router.get("/runs")
-    async def recent(request: Request, session_id: str | None = None, before: str | None = None):
+    async def recent(
+        request: Request,
+        session_id: str | None = None,
+        before: str | None = None,
+        open_only: bool = Query(default=False, alias="open"),
+    ):
+        """`open=1` lists the owner's unfinished runs across every session, for reminders."""
         return [
             public(r)
-            for r in await core.store.recent(request.state.principal.owner, session_id, before)
+            for r in await core.store.recent(
+                request.state.principal.owner, session_id, before, open_only
+            )
         ]
 
     @router.get("/runs/{rid}")
@@ -96,6 +113,20 @@ def run_routes(core):
     async def events(request: Request, rid: str, after: int = Query(default=0, ge=0)):
         await owned(request, rid)
         return await core.store.history(rid, after)
+
+    @router.get("/runs/{rid}/context")
+    async def context(request: Request, rid: str):
+        """How full the run's recent model windows were, and its session's checkpoints.
+
+        Only numbers and metadata: no message text, summary or request content is returned.
+        """
+        row = await owned(request, rid)
+        return {
+            "policy": policy_of(row["data"]),
+            "latest": row["data"].get("context"),
+            "error": row["data"].get("context_error"),
+            "checkpoints": await core.context.history(row["owner"], row["session_id"]),
+        }
 
     @router.get("/runs/{rid}/skills/{name}")
     async def skill_document(request: Request, rid: str, name: str):
@@ -112,7 +143,7 @@ def run_routes(core):
         items = data.get("initial_attachments", data["request"].get("attachments", []))
         if revision is not None:
             if (data.get("team") or {}).get("revision") != revision:
-                raise HTTPException(409, "工单修订已变化，请刷新")
+                raise HTTPException(409, "材料修订已变化，请刷新")
             items = data["request"]["attachments"]
         if not 0 <= index < len(items):
             raise HTTPException(404, "附件不存在")
@@ -124,18 +155,13 @@ def run_routes(core):
         if not target.is_file():
             raise HTTPException(404, "附件不存在")
         if revision is not None and digest(target) != asset:
-            raise HTTPException(409, "工单摘要不符")
+            raise HTTPException(409, "材料摘要不符")
         return FileResponse(
             target,
             filename=Path(item["filename"]).name,
             media_type="application/octet-stream",
             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
         )
-
-    def delivery_path(row, path, expected):
-        if row["data"]["result"].get("kind") == "workspace":
-            return inside(core.folder(row, "deliveries"), expected)
-        return inside(core.folder(row, "execute") / "output/report", path)
 
     @router.get("/runs/{rid}/files")
     async def download(request: Request, rid: str, path: str):
@@ -144,7 +170,7 @@ def run_routes(core):
         if row["state"] != "succeeded" or path not in files:
             raise HTTPException(404, "交付物不存在")
         try:
-            target = delivery_path(row, path, files[path])
+            target = delivery_path(core, row, path, files[path])
             if digest(target) != files[path]:
                 raise ValueError()
         except (OSError, ValueError) as exc:
@@ -169,7 +195,7 @@ def run_routes(core):
             try:
                 with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
                     for name, expected in files.items():
-                        src = delivery_path(row, name, expected)
+                        src = delivery_path(core, row, name, expected)
                         sha = hashlib.sha256()
                         with src.open("rb") as inp, archive.open(name, "w") as out:
                             while chunk := inp.read(1024 * 1024):
@@ -299,9 +325,32 @@ def run_routes(core):
             if commands[body.request_id] != key:
                 raise HTTPException(409, "控制请求编号已使用")
             return public(row)
+        if action == "revise":
+            if not revisable(row) or row["version"] != body.version:
+                raise HTTPException(409, "请选择已完成的交付版本")
+            text = body.text.strip()
+            if not text or contains_credential(text):
+                raise HTTPException(422, "请提供修改要求，凭据请在设置中配置")
+            amendment = NewRun(
+                agent_id=row["agent_id"],
+                session_id=row["session_id"],
+                conversation=True,
+                request_id=body.request_id,
+                goal=text,
+                attachments=d["request"].get("attachments", []),
+                asset=d.get("asset"),
+                skill_refs=list(d["skills"]),
+            )
+            return public(
+                await core.submit(
+                    row["owner"], amendment, revision=row, admission_hash=body_hash([rid, key])
+                )
+            )
         if action == "retry":
             if row["state"] not in TERMINAL:
                 raise HTTPException(409, "请等待当前执行结清")
+            if d.get("team"):
+                raise HTTPException(410, "该委托已归档，请在原会话提交新目标")
             original = NewRun.model_validate(d["request"])
             # New attempts can require new remote spending consent.
             original.request_id = body.request_id
@@ -335,6 +384,7 @@ def run_routes(core):
                 reason=None,
                 repeats=0,
                 continuations=0,
+                idle=0,
                 continuation={
                     "reason": "stalled",
                     "count": 0,
@@ -412,6 +462,8 @@ def run_routes(core):
                 commands=commands,
                 result=None,
                 repeats=0,
+                idle=0,
+                answer_segments=[],
                 plan=[],
                 reason=None if target == "queued" else d.get("reason"),
                 supplements=[*d.get("supplements", []), body.text.strip()],

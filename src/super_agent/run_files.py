@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+BRIEF_TEMPLATES = ("project-brief", "decision-review")
 PPT = "research-landscape-ppt"
 REPORT = "research-landscape-report"
 EXCLUDED = {".venv", "__pycache__", ".git", "node_modules", ".DS_Store"}
@@ -84,12 +85,12 @@ def store_blob(folder, content):
     return key
 
 
-def snapshot_outputs(workspace, paths, folder):
+def snapshot_outputs(workspace, paths, folder, receipt_roots=None):
     """Publish verified workspace outputs by content so a concurrent attempt cannot overwrite them."""
     files = {}
     remaining = MAX_PACKAGE
     for name in dict.fromkeys(paths):
-        path = inside(workspace, name)
+        path = inside((receipt_roots or {}).get(name, workspace), name)
         if any(part.startswith(".") for part in Path(name).parts):
             raise ValueError("交付文件应位于工作区的公开输出目录")
         with path.open("rb") as src:
@@ -231,3 +232,9 @@ def resolve_local_skill(ws, skill):
     if not source.resolve().is_relative_to(base) or source.resolve() != source:
         raise HTTPException(422, "技能目录超出当前工作区")
     return source
+
+
+def delivery_path(core, row, path, expected):
+    if row["data"]["result"].get("kind") == "workspace":
+        return inside(core.folder(row, "deliveries"), expected)
+    return inside(core.folder(row, "execute") / "output/report", path)

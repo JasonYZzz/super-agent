@@ -4,10 +4,14 @@ from agentscope.app._bus_ops import publish_session_event
 from agentscope.app.message_bus import MessageBusKeys
 from agentscope.app.storage import AsyncSQLAlchemyStorage
 from agentscope.app.storage._sql._tables import SessionRow
-from agentscope.event import CustomEvent
+from agentscope.event import CustomEvent, UserConfirmResultEvent
+from agentscope.message import ToolCallState
 from agentscope.middleware import MiddlewareBase
 from agentscope.permission import PermissionMode
 from sqlalchemy import select
+
+# Confirmation metadata naming the calls a mode change sent back for a new decision.
+RECHECK = "harness_recheck"
 
 
 class SessionStorage(AsyncSQLAlchemyStorage):
@@ -36,15 +40,25 @@ class SessionStorage(AsyncSQLAlchemyStorage):
             record = await self.get_session(user_id, agent_id, session_id)
             if record is None or record.agent_id != agent_id:
                 return None
+            before = record.state.permission_context.mode
             record.state.permission_context.mode = mode
             await super().update_session_state(user_id, agent_id, session_id, record.state)
+            parked = (
+                ()
+                if before == mode
+                else tuple(
+                    call.id
+                    for call in record.state.get_awaiting_tool_calls()
+                    if call.state == ToolCallState.ASKING
+                )
+            )
         await publish_session_event(
             self.bus,
             session_id,
             CustomEvent(name="session_updated", value={}).model_dump(mode="json"),
             require_live_delivery=False,
         )
-        return record
+        return record, parked
 
     async def update_session_state(self, user_id, agent_id, session_id, state):
         async with self._write_lock(session_id):
@@ -73,7 +87,26 @@ class LivePermissions(MiddlewareBase):
     def __init__(self, storage, user_id, agent_id, session_id):
         self.storage = storage
         self.scope = (user_id, agent_id, session_id)
+        self.again = frozenset()
+
+    async def on_reply(self, agent, input_kwargs, next_handler):
+        event = input_kwargs.get("inputs")
+        self.again = (
+            frozenset(event.metadata.get(RECHECK, ()))
+            if isinstance(event, UserConfirmResultEvent)
+            else frozenset()
+        )
+        async for event in next_handler(**input_kwargs):
+            yield event
 
     async def on_check_permission(self, agent, input_kwargs, next_handler):
         agent.state.permission_context.mode = await self.storage.permission_mode(*self.scope)
+        if input_kwargs["tool_call"].id in self.again:
+            # A mode change resumed this call as if allowed; only the engine may grant it.
+            input_kwargs = {
+                **input_kwargs,
+                "tool_call": input_kwargs["tool_call"].model_copy(
+                    update={"state": ToolCallState.PENDING}
+                ),
+            }
         return await next_handler(**input_kwargs)

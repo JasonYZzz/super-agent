@@ -1,11 +1,12 @@
 """Revisioned task state, idempotent admission and replayable public history."""
 
 import time
+from contextlib import nullcontext
 
 from fastapi import HTTPException
 from sqlalchemy import insert, select, update
 
-from .records import insert_once, run_events, runs
+from .records import insert_once, run_events, runs, source_events, source_policies
 
 TERMINAL = {"succeeded", "failed", "canceled"}
 
@@ -19,6 +20,28 @@ class RunStore:
             row = (await conn.execute(select(runs).filter_by(**keys))).mappings().one_or_none()
             return dict(row) if row else None
 
+    @staticmethod
+    async def lock_source_policy(conn, owner, source):
+        version = source["policy_version"]
+        result = await conn.execute(
+            update(source_policies)
+            .filter_by(owner=owner, version=version, mode="observe")
+            .values(version=version)
+        )
+        return bool(result.rowcount)
+
+    async def source_authorized(self, owner, source):
+        if not source:
+            return True
+        async with self.engine.connect() as conn:
+            return bool(
+                await conn.scalar(
+                    select(source_policies.c.version).filter_by(
+                        owner=owner, version=source["policy_version"], mode="observe"
+                    )
+                )
+            )
+
     async def create(self, values):
         now = time.time()
         values.update(version=1, created=now, updated=now, next_check=now)
@@ -26,6 +49,20 @@ class RunStore:
             stmt = insert_once(runs, values, conn.dialect.name).returning(runs.c.id)
             accepted = (await conn.execute(stmt)).scalar_one_or_none()
             if accepted:
+                if values["data"].get("item_link"):
+                    from .groups.items import link_run
+                    await link_run(conn,values)
+                source = values["data"].get("source_event")
+                if source:
+                    # Serialize acceptance with policy edits, also on SQLite.
+                    valid = await self.lock_source_policy(conn, values["owner"], source)
+                    linked = await conn.execute(
+                        update(source_events)
+                        .filter_by(owner=values["owner"], id=source["id"], run_id=None)
+                        .values(run_id=accepted)
+                    )
+                    if not valid or not linked.rowcount:
+                        raise HTTPException(409, "来源规则或事件已改变，请刷新后重新确认")
                 await self.event(conn, accepted, 1, values["state"], values["data"]["detail"], now)
         row = await self.one(owner=values["owner"], request_id=values["request_id"])
         if not row:
@@ -40,7 +77,19 @@ class RunStore:
             insert(run_events).values(run_id=rid, seq=seq, state=state, detail=detail, created=now)
         )
 
-    async def move(self, row, state, detail, *, delay=0, event_detail=None, **changes):
+    async def move(
+        self,
+        row,
+        state,
+        detail,
+        *,
+        delay=0,
+        event_detail=None,
+        verify_source=False,
+        silent=False,
+        transaction=None,
+        **changes,
+    ):
         now = time.time()
         data = dict(row["data"], **changes, detail=detail)
         if state in TERMINAL:
@@ -51,7 +100,7 @@ class RunStore:
                 dialogue.append({"role": "user", "text": data["supplements"][-1]})
             elif (
                 state == "waiting_user"
-                and data.get("reason")
+                and data.get("reason") not in {None, "budget", "approval"}
                 and (row["state"] != state or row["data"].get("reason") != data.get("reason"))
             ):
                 dialogue.append({"role": "assistant", "text": detail})
@@ -61,7 +110,15 @@ class RunStore:
                 dialogue.append({"role": "user", "text": "同意本次远程处理及可能产生的费用。"})
             data["dialogue"] = dialogue
         seq = row["version"] + 1
-        async with self.engine.begin() as conn:
+        # A report publication and the corresponding version edge commit together.
+        scope = self.engine.begin() if transaction is None else nullcontext(transaction)
+        async with scope as conn:
+            if (
+                verify_source
+                and data.get("source_event")
+                and not await self.lock_source_policy(conn, row["owner"], data["source_event"])
+            ):
+                return None
             changed = await conn.execute(
                 update(runs)
                 .filter_by(id=row["id"], version=row["version"])
@@ -76,7 +133,8 @@ class RunStore:
             )
             if not changed.rowcount:
                 return None
-            await self.event(conn, row["id"], seq, state, event_detail or detail, now)
+            if not silent:
+                await self.event(conn, row["id"], seq, state, event_detail or detail, now)
         return dict(row, state=state, data=data, version=seq, updated=now)
 
     async def command_result(self, updated, row, request_id, key):
@@ -119,10 +177,12 @@ class RunStore:
             )
             return [dict(r) for r in rows.mappings()]
 
-    async def recent(self, owner, session_id, before=None):
+    async def recent(self, owner, session_id=None, before=None, open_only=False):
         stmt = select(runs).filter_by(owner=owner)
         if session_id:
             stmt = stmt.filter_by(session_id=session_id)
+        if open_only:
+            stmt = stmt.filter(runs.c.state.not_in(TERMINAL))
         if before:
             cursor = await self.one(id=before, owner=owner)
             if not cursor or (session_id and cursor["session_id"] != session_id):

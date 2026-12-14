@@ -13,7 +13,7 @@ from sqlalchemy import select
 from super_agent.app import build_app
 from super_agent.migrate import migrate
 from super_agent.plugins import WorkspaceTools
-from super_agent.records import reports, tickets, updates
+from super_agent.records import reports
 from super_agent.settings import Settings
 
 
@@ -89,26 +89,6 @@ async def test_concurrent_reports_and_interrupted_write(app, monkeypatch):
     assert json.loads(ok) == json.loads(repeated)
     async with app.state.engine.connect() as conn:
         assert list((await conn.execute(select(reports.c.session))).scalars()) == ["s2"]
-
-
-async def test_ticket_receipts_and_stale_updates(app):
-    engine = app.state.engine
-    async with engine.begin() as conn:
-        await conn.execute(
-            tickets.insert().values(
-                owner="A", number="T", description="Test", status="open", revision=1
-            )
-        )
-    one = WorkspaceTools(engine, "A", "s1", None)
-    two = WorkspaceTools(engine, "B", "s2", None)
-    assert await two.lookup_ticket("T") == "Ticket not found"
-    results = await asyncio.gather(*(one.update_ticket("T", 1, "resolved") for _ in range(6)))
-    assert len(set(results)) == 1
-    with pytest.raises(ValueError, match="revision"):
-        await one.update_ticket("T", 1, "open")
-    assert json.loads(await one.lookup_ticket("T"))["revision"] == 2
-    async with engine.connect() as conn:
-        assert len((await conn.execute(select(updates))).all()) == 1
 
 
 async def test_workspace_resources_and_cleanup(app):

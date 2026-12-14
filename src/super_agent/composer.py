@@ -7,6 +7,7 @@ from agentscope.app._service import WorkspaceService
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from .plugins import WorkspaceTools
+from .projects import execution
 
 # Run in the workspace's filesystem, including when the workspace is remote.
 # Never follow links out of a selected directory or present links as references.
@@ -69,6 +70,7 @@ def composer_routes(storage, workspaces, engine):
         ):
             raise HTTPException(422, "Select a directory inside this workspace.")
         ws = await service.resolve(request.state.principal.owner, agent_id, session_id)
+        ws = execution(ws)
         backend = ws.get_backend()
         result = await backend.exec_shell(
             [ws._python_command, "-c", _LIST_DIRECTORY, ws.workdir, path, q], timeout=5

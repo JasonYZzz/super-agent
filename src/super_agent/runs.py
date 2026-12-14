@@ -14,16 +14,47 @@ import zipfile
 from pathlib import Path
 from typing import Literal
 
-from agentscope.app._client_external_tool import ClientBuiltinToolName, ClientExternalToolDefinition
+from agentscope.app._bus_ops import enqueue_run_trigger
+from agentscope.app._client_external_tool import (
+    CLIENT_EXTERNAL_TOOL_NAME_PREFIX,
+    ClientBuiltinToolName,
+    ClientExternalToolDefinition,
+)
+from agentscope.app.message_bus import MessageBusKeys
 from agentscope.app.storage import AgentData, AgentRecord, ChatModelConfig, SessionConfig
-from agentscope.message import Base64Source, DataBlock, TextBlock, UserMsg
+from agentscope.event import ConfirmResult, ExternalExecutionResultEvent, UserConfirmResultEvent
+from agentscope.message import (
+    Base64Source,
+    DataBlock,
+    TextBlock,
+    ToolCallState,
+    ToolResultBlock,
+    ToolResultState,
+    UserMsg,
+)
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from .budget import CALLS, BudgetGuard, weighted
+from .context_store import ContextStore
+from .outputs import verify_outputs
+from .permissions import RECHECK
+from .policy import (
+    AUTONOMOUS,
+    CAPPED,
+    assess_completion,
+    autonomous,
+    join_segments,
+    made_progress,
+    pinned_policy,
+    policy_of,
+    round_keys,
+)
+from .ppt_catalog import PptChoice
 from .run_credentials import KEY_NAME, credential_requested, run_cipher
 from .run_files import (
+    BRIEF_TEMPLATES,
     PPT,
     REPORT,
     declares_acceptance,
@@ -36,15 +67,18 @@ from .run_files import (
     report_result,
     resolve_local_skill,
 )
-from .run_store import RunStore
+from .run_store import TERMINAL, RunStore
 from .team_runs import TeamRuns, reviewable
-from .team_runs import plan as team_plan
 from .team_runs import summary as team_summary
-from .ticket_review import read_tickets
 
 log = logging.getLogger("uvicorn.error.runs")
 
 BUDGET = "已达到任务预算，可追加预算以继续本次任务"
+# A card's own countdown ends first; the service only ends a timed wait that outlives it.
+PLUGIN_GRACE = 5.0
+# How long a session keeps the browser tools its client last sent.
+CLIENT_TOOLS_TTL = 7 * 86400
+CLIENT_TOOLS = "harness:client-tools:{}"
 # Skills shipped with the service that always owe an evidenced acceptance.
 BUILTIN_ACCEPTANCE = {"reporting", "evidence-analysis"}
 LEGACY_PROMPTS = frozenset(
@@ -69,6 +103,8 @@ def acceptance(data):
 
 def pending_items(data):
     """What a run still owes before it can be delivered, in the order the model should resolve it."""
+    if data.get("revision_source"):
+        return ["核对原文并发布修订后的报告"]
     if not acceptance(data):
         return ["给出最终回答"]
     items = []
@@ -109,8 +145,18 @@ class ClientTools(BaseModel):
         return definitions
 
 
+# Limits a client asks for in so many words; absent ones keep a conversation autonomous.
+OPTIONAL_LIMITS = ("token_limit", "round_limit", "timeout_seconds")
+
+
 class ChatTurn(ClientTools):
-    team_profile: Literal["ticket-review-v1"] | None = None
+    preview_ref: str | None = Field(default=None, pattern=r"^[0-9a-f]{24}$")
+    ppt_template: PptChoice | None = None
+    token_limit: int | None = Field(default=None, gt=0)
+    round_limit: int | None = Field(default=None, ge=1)
+    timeout_seconds: int | None = Field(default=None, ge=60)
+    agent_id: str | None = Field(default=None, min_length=1, max_length=255)
+    team_profile: None = Field(default=None, exclude=True, json_schema_extra={"deprecated": True})
     session_id: str = Field(min_length=1, max_length=255)
     request_id: str = Field(min_length=1, max_length=128)
     text: str = Field(default="", max_length=32000)
@@ -119,7 +165,9 @@ class ChatTurn(ClientTools):
 
 
 class NewRun(ClientTools):
-    team_profile: Literal["ticket-review-v1"] | None = None
+    preview_ref: str | None = Field(default=None, pattern=r"^[0-9a-f]{24}$")
+    ppt_template: PptChoice | None = None
+    team_profile: None = Field(default=None, exclude=True, json_schema_extra={"deprecated": True})
     conversation: bool = False
     attachments: list[Attachment] = Field(default_factory=list, max_length=12)
     goal: str = Field(min_length=1, max_length=32000)
@@ -135,6 +183,9 @@ class NewRun(ClientTools):
     report_parent: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     ppt_mode: Literal["outline", "full_text"] | None = None
     required_formats: list[Literal["html", "docx"]] = Field(default_factory=list, max_length=2)
+    token_limit: int | None = Field(default=None, gt=0)
+    round_limit: int | None = Field(default=None, ge=1)
+    timeout_seconds: int | None = Field(default=None, ge=60)
 
 
 class Control(BaseModel):
@@ -148,11 +199,33 @@ def body_hash(obj):
     return hashlib.sha256(json.dumps(obj, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def revisable(row):
+    data = row["data"]
+    return bool(
+        row["state"] == "succeeded"
+        and data["request"].get("conversation")
+        and not data.get("team")
+        and not {REPORT, PPT}.intersection(data["skills"])
+    )
+
+
 def public(row):
     fields = ("id", "agent_id", "session_id", "goal", "state", "version", "updated", "created")
     data = row["data"]
     return {
         "result": data.get("result") if row["state"] == "succeeded" else None,
+        "revision_available": revisable(row),
+        "edit_source": data.get("edit_source"),
+        "editable": bool(
+            row["state"] in TERMINAL and data["request"].get("conversation")
+            and data.get("message_ids") and not data.get("team") and not data.get("source_event")
+        ),
+        "schedule_draft": data.get("schedule_draft") if row["state"] == "succeeded" else None,
+        "supplements_received": len(data.get("supplements", [])),
+        "supplements_sent": data.get("sent_notes", 0),
+        "revision_outcome": data.get("revision_outcome"),
+        "revision_of": data.get("revision_of"),
+        "source_event": data.get("source_event"),
         "dialogue": data.get(
             "dialogue", [{"role": "user", "text": s} for s in data.get("supplements", [])]
         ),
@@ -195,17 +268,31 @@ def public(row):
             )
         },
         "limits": {"rounds": data.get("round_limit"), "tokens": data.get("token_limit")},
+        "policy": policy_of(data)["name"],
+        "context": data.get("context"),
     }
 
 
 class CoreRuns:
-    def __init__(self, cfg, engine, storage, workspaces, bus, secret):
+    def __init__(self, cfg, engine, storage, workspaces, bus, secret, plugins=None):
         self.cfg = cfg
         self.secret = secret
         self.store = RunStore(engine)
+        self.context = ContextStore(engine)
         self.storage = storage
         self.workspaces = workspaces
         self.bus = bus
+        self.plugins = plugins or {}
+        self.card_tools = {
+            card.name: (plugin, card)
+            for plugin in self.plugins.values()
+            for card in plugin.card_tools()
+        }
+        # When a parked card last began a timed round, by call id. It only ever lengthens the wait.
+        self.rounds = {}
+        # Calls the clock answered, until the reply takes the result.
+        self.timed_out = set()
+        self.started = time.time()
         self.files = cfg.data_dir.resolve() / "core-runs"
         self.working = {}
         self.children = set()
@@ -219,12 +306,10 @@ class CoreRuns:
         record = await self.storage.get_agent(owner, aid)
         if record:
             # The built-in assistant's prompt belongs to the service, so earlier copies follow it.
-            if record.data.system_prompt in LEGACY_PROMPTS:
+            if aid == self.assistant_id(owner) and record.data.system_prompt in LEGACY_PROMPTS:
                 template = Path(__file__).with_name("templates") / "core-agent.v1.json"
                 data = record.data.model_copy(
-                    update={
-                        "system_prompt": json.loads(template.read_text())["system_prompt"]
-                    }
+                    update={"system_prompt": json.loads(template.read_text())["system_prompt"]}
                 )
                 await self.storage.upsert_agent(owner, record.model_copy(update={"data": data}))
             return
@@ -258,6 +343,10 @@ class CoreRuns:
         session = await self.storage.get_session(owner, aid, sid)
         if session and session.agent_id != aid:
             raise HTTPException(404, "会话不存在")
+        if body.conversation and session and session.team_id:
+            team = await self.storage.get_team(owner, session.team_id)
+            if not team or team.session_id != sid:
+                raise HTTPException(422, "请从团队负责人的会话交办任务")
         if not session:
             if body.session_id:
                 raise HTTPException(404, "会话不存在")
@@ -273,15 +362,23 @@ class CoreRuns:
             wid = session.config.workspace_id
         return aid, sid, wid, session
 
-    async def pin_skills(self, ws, aid, names):
+    async def pin_skills(self, ws, aid, names, *, allow_bundled=False):
         skills = {}
         available = {s.name: s for s in await ws.list_skills(agent_id=aid)}
         for name in names:
+            if name in self.plugins:
+                # A plugin's tools run its skill where it is installed; the model reads it there too.
+                skills[name] = await asyncio.to_thread(self.plugin_skill, self.plugins[name])
+                continue
             skill = available.get(name)
             trusted_dir = {
                 REPORT: self.cfg.report_skill_dir,
                 PPT: self.cfg.ppt_skill_dir,
             }.get(name)
+            if allow_bundled and name in BRIEF_TEMPLATES:
+                # Earlier agent partitions retain their original skill selection.
+                # An explicit request can use the packaged template for this Run alone.
+                trusted_dir = Path(__file__).with_name("skills") / name
             if not skill and not trusted_dir:
                 raise HTTPException(422, f"智能体尚未装备技能 {name}")
             if self.cfg.workspace != "local":
@@ -308,10 +405,150 @@ class CoreRuns:
             }
         return skills
 
-    async def submit(self, owner, body, parent=None, admission_hash=None):
+    @staticmethod
+    def plugin_skill(plugin):
+        markdown = plugin.markdown
+        return {
+            "digest": plugin.digest,
+            "markdown": markdown,
+            "acceptance": declares_acceptance(markdown),
+            "dir": str(plugin.skill_dir),
+        }
+
+    def parked_card(self, session):
+        """The plugin card call this session is waiting on, or None."""
+        if not session or not session.state or not self.card_tools:
+            return None
+        for message in session.state.context or []:
+            for block in message.get_content_blocks("tool_call"):
+                if block.state == ToolCallState.SUBMITTED and block.name in self.card_tools:
+                    return block
+        return None
+
+    @staticmethod
+    def arguments_of(call):
+        return json.loads(call.input) if isinstance(call.input, str) else call.input
+
+    def wait_of(self, call, known=None):
+        """What the run remembers about a parked card call: which one, its time limit, the hold."""
+        if known and known.get("call") == call.id:
+            return known
+        plugin, _ = self.card_tools[call.name]
+        return {
+            "call": call.id,
+            "budget": plugin.wait_budget(call.name, self.arguments_of(call)),
+            "since": time.time(),
+            "held": False,
+        }
+
+    def deadline(self, wait):
+        """When a timed card call ends by itself: None while the user holds it or it has none."""
+        if not wait or not wait.get("budget") or wait.get("held"):
+            return None
+        anchor = max(wait["since"], self.rounds.get(wait["call"], 0), self.started)
+        return anchor + wait["budget"] + PLUGIN_GRACE
+
+    def card_expired(self, row, call_id):
+        """Whether a card's call ran out of time, so a late answer may no longer reach the skill."""
+        if call_id in self.timed_out:
+            return True
+        wait = row["data"].get("plugin_wait") or {}
+        deadline = self.deadline(wait) if wait.get("call") == call_id else None
+        return deadline is not None and time.time() >= deadline
+
+    def card_round(self, call_id, command, plugin):
+        """A card began or resumed a timed round: its clock starts from what was just served."""
+        if command in plugin.clock_commands:
+            self.rounds[call_id] = time.time()
+
+    async def hold_card(self, row, call):
+        """The user is working on the card: its time limit must not end the call under their hands."""
+        for _ in range(3):
+            wait = self.wait_of(call, row["data"].get("plugin_wait"))
+            if wait["held"]:
+                return
+            moved = await self.store.move(
+                row, row["state"], row["data"]["detail"], plugin_wait={**wait, "held": True}
+            )
+            if moved:
+                return
+            row = await self.store.one(id=row["id"])
+            if row is None:
+                return
+
+    async def timeout_card(self, row, session, call):
+        """Answer a timed card call nobody answered, with the result its plugin defines for that."""
+        plugin, _ = self.card_tools[call.name]
+        result = plugin.timeout(call.name, self.arguments_of(call))
+        # Claimed through the run's version, so one tick answers a call however many are racing.
+        if not await self.store.move(
+            row,
+            row["state"],
+            row["data"]["detail"],
+            plugin_wait=None,
+            event_detail="插件卡片等待到期，无人表态，已按超时继续",
+        ):
+            return
+        self.timed_out.add(call.id)
+        self.rounds.pop(call.id, None)
+        event = ExternalExecutionResultEvent(
+            reply_id=session.state.reply_id,
+            execution_results=[
+                ToolResultBlock(
+                    id=call.id,
+                    name=call.name,
+                    output=[TextBlock(text=json.dumps(result, ensure_ascii=False))],
+                    state=ToolResultState.SUCCESS,
+                )
+            ],
+        )
+        client_tools = ClientTools.model_validate(row["data"]["request"])
+        try:
+            # The same resume path the browser uses when a card answers.
+            await enqueue_run_trigger(
+                self.bus,
+                row["owner"],
+                row["session_id"],
+                row["agent_id"],
+                kind="resume",
+                inputs=event,
+                client_external_tools=client_tools.client_external_tools or None,
+                client_builtin_tools=client_tools.client_builtin_tools or None,
+            )
+        except Exception:
+            # The call stays parked without a clock: the next tick gives it a new one and tries again.
+            self.timed_out.discard(call.id)
+            log.exception("Plugin card %s could not be timed out for %s", call.id, row["id"])
+
+    async def wait_card(self, row):
+        """Follow the card call this run waits on. True when the next tick should read it again."""
+        session = await self.storage.get_session(row["owner"], row["agent_id"], row["session_id"])
+        call = self.parked_card(session)
+        if call is not None and call.id in self.timed_out:
+            return False
+        self.timed_out = set()
+        known = row["data"].get("plugin_wait")
+        if (known or {}).get("call") != (call.id if call else None):
+            # The first card of this wait, or the next card of the same reply: each has its own clock.
+            await self.store.move(
+                row,
+                row["state"],
+                row["data"]["detail"],
+                plugin_wait=self.wait_of(call) if call else None,
+            )
+            return True
+        deadline = self.deadline(known)
+        if deadline is None or time.time() < deadline:
+            return False
+        await self.timeout_card(row, session, call)
+        return True
+
+    async def submit(self, owner, body, parent=None, admission_hash=None, *, revision=None,item_link=None, edit_source=None):
         original = body.model_dump()
-        if body.team_profile is None:
-            original.pop("team_profile", None)
+        if body.preview_ref is None:
+            original.pop("preview_ref")
+        if body.ppt_template is None:
+            original.pop("ppt_template")
         for attachment in original["attachments"]:
             if attachment.get("model_media_type") is None:
                 attachment.pop("model_media_type", None)
@@ -322,6 +559,10 @@ class CoreRuns:
         for field in ("client_builtin_tools", "client_external_tools"):
             if not original.get(field):
                 original.pop(field, None)
+        # A limit a request names is part of its identity; an unnamed one keeps earlier keys valid.
+        for field in OPTIONAL_LIMITS:
+            if original.get(field) is None:
+                original.pop(field, None)
         fingerprint = admission_hash or body_hash([original, parent])
         rid = uuid.uuid5(uuid.NAMESPACE_URL, json.dumps([owner, body.request_id])).hex
         async with self.bus.acquire_lock(f"harness:admission:{owner}", ttl_secs=120):
@@ -330,6 +571,16 @@ class CoreRuns:
                 if old["fingerprint"] != fingerprint:
                     raise HTTPException(409, "请求编号和已保存输入不匹配")
                 return old
+            from .groups.bots import check_active
+            await check_active(self, owner, body.agent_id or self.assistant_id(owner))
+            if body.ppt_template is not None:
+                plugin = self.plugins.get("ppt-master")
+                if not plugin:
+                    raise HTTPException(409, "PPT 插件未启用")
+                if not plugin.accepts(body.ppt_template):
+                    raise HTTPException(422, "所选模板或视觉风格已不可用，请重新选择")
+                if plugin.id not in body.skill_refs:
+                    body.skill_refs.append(plugin.id)
             if not self.cfg.core_runs:
                 raise HTTPException(503, "通用助手已暂停受理新请求")
             if body.conversation and REPORT in body.skill_refs and not body.domain.strip():
@@ -338,8 +589,8 @@ class CoreRuns:
                 raise HTTPException(422, "请输入任务目标")
             if body.asset and not (self.files / "inputs" / owner / body.asset).is_file():
                 raise HTTPException(404, "输入文件不存在")
-            if body.conversation and body.agent_id != self.assistant_id(owner):
-                raise HTTPException(422, "此消息需要通用助手会话")
+            if body.conversation and not body.session_id:
+                raise HTTPException(422, "请先选择助理会话")
             for attachment in body.attachments:
                 if not (self.files / "inputs" / owner / attachment.asset).is_file():
                     raise HTTPException(404, "附件不存在")
@@ -367,21 +618,13 @@ class CoreRuns:
                 raise HTTPException(422, "请选用报告演示技能")
             if REPORT in body.skill_refs and body.skill_refs != [REPORT]:
                 raise HTTPException(422, "报告与其他技能请分别提交")
-            team = None
-            if body.team_profile:
-                if not self.cfg.team_runs:
-                    raise HTTPException(503, "团队协作已暂停接收新委托")
-                if not body.conversation or not body.session_id or body.skill_refs:
-                    raise HTTPException(422, "请在通用助手会话使用工单团队，不可与其他技能混用")
-                rows = await asyncio.to_thread(read_tickets, self, owner, original["attachments"])
-                team = team_plan(owner, rid, rows, body.goal, original["attachments"][0]["asset"])
             aid, sid, wid, session = await self.session(owner, body, rid)
             skills = {}
             skill_error = None
             if body.skill_refs:
                 ws = await self.workspaces.get_workspace(owner, aid, sid, wid)
                 try:
-                    skills = await self.pin_skills(ws, aid, body.skill_refs)
+                    skills = await self.pin_skills(ws, aid, body.skill_refs, allow_bundled=True)
                 except (HTTPException, ValueError) as exc:
                     if not body.conversation:
                         raise
@@ -402,6 +645,8 @@ class CoreRuns:
                 and await self.native.session_service.get_session_status(owner, aid, sid) != "idle"
             ):
                 raise HTTPException(409, "此会话还有未结束的回复")
+            policy = pinned_policy(self.cfg, body.model_dump())
+            capped = policy["name"] == CAPPED
             data = {
                 "skills": skills,
                 "message_ids": [],
@@ -412,14 +657,33 @@ class CoreRuns:
                 "parent": parent,
                 "round": 0,
                 "tokens": 0,
-                "round_limit": self.cfg.run_max_replies,
-                "token_limit": self.cfg.run_token_budget,
+                # An autonomous run has no budget to pause on; its rounds only yield the scheduler.
+                "round_limit": (body.round_limit or self.cfg.run_max_replies) if capped else None,
+                "token_limit": (body.token_limit or self.cfg.run_token_budget) if capped else None,
                 "usage": {},
                 "detail": skill_error or "任务已受理",
-                "deadline": time.time() + self.cfg.run_timeout,
+                "policy": policy,
+                "deadline": time.time() + (self.cfg.run_timeout if capped else body.timeout_seconds or 0)
+                if capped or body.timeout_seconds
+                else None,
             }
-            if team:
-                data.update(team=team, deadline=time.time() + self.cfg.team_timeout)
+            if edit_source:
+                data["edit_source"] = edit_source
+            if item_link:
+                data["item_link"]=item_link
+            if revision:
+                previous = revision["data"]
+                data["revision_of"] = revision["id"]
+                data["revision_material"] = "\n".join(
+                    filter(
+                        None,
+                        [
+                            previous.get("revision_material"),
+                            revision["goal"],
+                            *previous.get("supplements", []),
+                        ],
+                    )
+                )
             return await self.store.create(
                 {
                     "id": rid,
@@ -437,6 +701,8 @@ class CoreRuns:
 
     async def start(self, native):
         self.native = native.state
+        # A summary no live run can still be writing is closed before any run is dispatched.
+        await self.context.recover(time.time() - 600)
         self.poller = asyncio.create_task(self.poll())
 
     async def stop(self):
@@ -450,13 +716,31 @@ class CoreRuns:
     def cost(self, usage):
         return weighted(usage, self.cfg.run_cache_weight)
 
-    def guard(self, run, tools=None):
-        """One reply's budget: what is left of the task budget for a run, otherwise a runaway ceiling."""
-        limit = self.cfg.token_budget
+    def guard(self, run, tools=None, assistant=False):
+        """One reply's ceiling: what a capped run has left, a runaway ceiling elsewhere, or none.
+
+        Work that may run until it is delivered, an autonomous run or an ordinary turn of the
+        assistant, is only metered. The meter still feeds the usage a run reports.
+        """
+        ceiling = self.cfg.token_budget
+        explicit = "token_budget" in self.cfg.model_fields_set
         if run:
-            limit = min(
-                limit, run["data"].get("token_limit", self.cfg.run_token_budget) - run["data"]["tokens"]
+            # A capped run is bounded by what is left of its own budget.
+            limit = (
+                None
+                if autonomous(run["data"])
+                else min(
+                    ceiling,
+                    run["data"].get("token_limit", self.cfg.run_token_budget)
+                    - run["data"]["tokens"],
+                )
             )
+        elif assistant:
+            # The assistant's own turn has no budget to fall back to: switching the policy off
+            # must not bring back a ceiling nobody wrote out.
+            limit = ceiling if explicit else None
+        else:
+            limit = ceiling
         return BudgetGuard(
             limit,
             self.cfg.run_cache_weight,
@@ -465,6 +749,94 @@ class CoreRuns:
             task=run is not None,
             on_forced=tools.budget_exhausted if tools else None,
         )
+
+    async def context_note(self, rid, **changes):
+        """Record what the context engine did or hit, leaving the status the run shows alone.
+
+        A note that says nothing to the user adds no event to the run's trail.
+        """
+        event = changes.pop("event_detail", None)
+        for _ in range(2):
+            row = await self.store.one(id=rid)
+            if row is None or row["state"] in TERMINAL:
+                return
+            if await self.store.move(
+                row,
+                row["state"],
+                row["data"]["detail"],
+                event_detail=event,
+                silent=event is None,
+                **changes,
+            ):
+                return
+
+    def recheck(self, user_id, agent_id, session_id, calls):
+        """A new permission mode also decides the calls a reply has parked on confirmation."""
+        try:
+            self.native.chat_run_registry.spawn(
+                self.recheck_parked(user_id, agent_id, session_id, calls),
+                session_id=session_id,
+                name=f"permission-recheck:{session_id}",
+            )
+        except RuntimeError:
+            # A reply is running here; its next permission check reads the new mode.
+            pass
+
+    async def remember_client_tools(self, session_id, tools):
+        """Keep what the client's browser can do, for a reply the service resumes on its own."""
+        await self.bus.registry_set(
+            CLIENT_TOOLS.format(session_id), "tools", json.dumps(tools), ttl_secs=CLIENT_TOOLS_TTL
+        )
+
+    async def last_client_tools(self, session_id):
+        remembered = await self.bus.registry_get(CLIENT_TOOLS.format(session_id), "tools")
+        return json.loads(remembered) if remembered else None
+
+    async def recheck_parked(self, user_id, agent_id, session_id, calls):
+        try:
+            async with self.bus.acquire_lock(
+                MessageBusKeys.chat_input_dispatch_lock(session_id),
+                ttl_secs=MessageBusKeys.CHAT_INPUT_DISPATCH_TTL_SECS,
+            ):
+                # Serialized with queued messages like a client's answer; an in-flight reply reads
+                # the new mode itself, so only an idle session has calls to re-decide.
+                if await self.bus.is_locked(MessageBusKeys.session_lock(session_id)):
+                    return
+                session = await self.storage.get_session(user_id, agent_id, session_id)
+                if not session or session.agent_id != agent_id:
+                    return
+                parked = [
+                    call
+                    for call in session.state.get_awaiting_tool_calls()
+                    if call.state == ToolCallState.ASKING and call.id in calls
+                ]
+                if not parked:
+                    return
+                row = await self.store.one(owner=user_id, active_session=session_id)
+                saved = row["data"]["request"] if row else await self.last_client_tools(session_id)
+                if any(
+                    call.name.startswith(CLIENT_EXTERNAL_TOOL_NAME_PREFIX) for call in parked
+                ) and not (saved or {}).get("client_external_tools"):
+                    # Without its definition the call could only fail on resume; the client sends
+                    # one with its own answer, so the card stays.
+                    return
+                client = ClientTools.model_validate(saved or {})
+                await self.native.chat_service.run(
+                    user_id=user_id,
+                    agent_id=agent_id,
+                    session_id=session_id,
+                    input_msg=UserConfirmResultEvent(
+                        reply_id=session.state.reply_id,
+                        confirm_results=[
+                            ConfirmResult(confirmed=True, tool_call=call) for call in parked
+                        ],
+                        metadata={RECHECK: [call.id for call in parked]},
+                    ),
+                    client_builtin_tools=client.client_builtin_tools or None,
+                    client_external_tools=client.client_external_tools or None,
+                )
+        except Exception:
+            log.exception("Re-checking parked approvals failed for session %s", session_id)
 
     async def usage(self, data, reply, args):
         """Accumulated per-run usage: calls, tool results and the raw tokens behind the weighted cost."""
@@ -500,7 +872,7 @@ class CoreRuns:
                 await self.teams.tick(row)
             elif row["state"] == "canceling":
                 await self.settle_cancel(row)
-            elif time.time() > row["data"]["deadline"]:
+            elif row["data"]["deadline"] and time.time() > row["data"]["deadline"]:
                 await self.store.move(row, "canceling", "任务时限已到，正在结清执行", expired=True)
             elif {REPORT, PPT}.intersection(row["data"]["skills"]):
                 await self.report_tick(row)
@@ -546,6 +918,37 @@ class CoreRuns:
                 )
         return UserMsg(name="operator", content=blocks) if blocks else None
 
+    async def budget_boundary(self, row, progress, **updates):
+        data = row["data"]
+        extensions = data.get("auto_extensions", 0)
+        if (
+            data["request"].get("conversation")
+            and progress
+            and extensions < self.cfg.run_auto_extensions
+        ):
+            tokens = updates.get("tokens", data["tokens"])
+            await self.store.move(
+                row,
+                "queued",
+                "已记录工具进展，自动续跑以完成交付",
+                auto_extensions=extensions + 1,
+                round_limit=max(data.get("round_limit", 0), data["round"] + self.cfg.run_max_replies),
+                token_limit=max(data.get("token_limit", 0), tokens + self.cfg.run_token_budget),
+                reason=None,
+                continuation={"reason": "budget", "missing": pending_items(data)},
+                **updates,
+            )
+        else:
+            await self.store.move(row, "waiting_user", BUDGET, reason="budget", **updates)
+
+    async def outputs_ready(self, row):
+        try:
+            await verify_outputs(self, row)
+        except (ValueError, OSError):
+            await self.store.move(row, "failed", "发布文件校验失败，请检查原文件后重试")
+            return False
+        return True
+
     async def chat_tick(self, row):
         d = row["data"]
         args = row["owner"], row["agent_id"], row["session_id"]
@@ -558,10 +961,15 @@ class CoreRuns:
             return
         if status in {"awaiting_permission", "awaiting_external_result"}:
             if d.get("reason") == "approval" and row["state"] == "waiting_user":
-                await self.store.later(row, 1)
+                if not (self.card_tools and await self.wait_card(row)):
+                    await self.store.later(row, 1)
             else:
+                wait = {}
+                if self.card_tools and status == "awaiting_external_result":
+                    call = self.parked_card(await self.storage.get_session(*args))
+                    wait["plugin_wait"] = self.wait_of(call, d.get("plugin_wait")) if call else None
                 await self.store.move(
-                    row, "waiting_user", "请在会话中处理当前工具请求", reason="approval"
+                    row, "waiting_user", "请在会话中处理当前工具请求", reason="approval", **wait
                 )
             return
         reply_id = d.get("reply_id")
@@ -580,7 +988,8 @@ class CoreRuns:
                 )
                 return
         if row["state"] == "verifying":
-            await self.store.move(row, "succeeded", "结论和证据已交付")
+            if await self.outputs_ready(row):
+                await self.store.move(row, "succeeded", "结论和证据已交付")
             return
         session = await self.storage.get_session(*args)
         if not session.config.chat_model_config:
@@ -622,6 +1031,28 @@ class CoreRuns:
                 await self.store.move(row, "canceled", "回复已中断", tokens=tokens, usage=usage)
                 return
             if msg.finished_reason == "error":
+                noted = d.get("context_error") or {}
+                # What the engine saw while this round's request was being sent.
+                refusal = noted if noted.get("round") == d["round"] else None
+                if refusal and refusal["kind"] == "quota":
+                    # Waiting cannot refill an account: the user is told what to do.
+                    await self.store.move(
+                        row,
+                        "failed",
+                        "模型服务商的账户额度或余额不足，请处理后重新尝试",
+                        tokens=tokens,
+                        usage=usage,
+                    )
+                    return
+                if refusal and refusal["kind"] == "overflow":
+                    await self.store.move(
+                        row,
+                        "failed",
+                        "模型拒绝了超出上下文窗口的请求，缩小后仍未通过；请缩短当前输入或改用窗口更大的模型",
+                        tokens=tokens,
+                        usage=usage,
+                    )
+                    return
                 if (
                     not msg.error
                     or msg.error.type not in {"connection", "rate_limit", "upstream"}
@@ -651,61 +1082,100 @@ class CoreRuns:
                     },
                 )
                 return
-            work = [
-                b.model_dump(mode="json", exclude={"id"})
-                for b in msg.get_content_blocks("tool_result")
-            ]
+            calls = {call.id: call.input for call in msg.get_content_blocks("tool_call")}
+            results = msg.get_content_blocks("tool_result")
+            work = []
+            for block in results:
+                output = block.output
+                if isinstance(output, list):
+                    output = [
+                        part.model_dump(mode="json", exclude={"id", "created_at", "finished_at"})
+                        for part in output
+                    ]
+                work.append((block.name, calls.get(block.id), block.state, output))
+            fingerprint = body_hash(work)
+            successful = [item for item in work if item[2] == "success"]
+            repeating_call = len(successful) >= 3 and successful[-3:].count(successful[-1]) == 3
+            progress = bool(successful) and not repeating_call and fingerprint != d.get("last_work")
             if d.get("budget_forced") == d["round"]:
-                # The guard closed this reply: without a submitted conclusion it is a pause, not progress.
-                await self.store.move(
-                    row,
-                    "waiting_user",
-                    BUDGET,
-                    tokens=tokens,
-                    usage=usage,
-                    reason="budget",
-                    budget_forced=None,
+                await self.budget_boundary(
+                    row, progress, tokens=tokens, usage=usage, budget_forced=None,
+                    last_work=fingerprint,
                 )
                 return
             answer = final_answer(msg)
             media = bool(msg.get_content_blocks("data"))
-            capped = msg.finished_reason == "exceed_max_iters"
-            truncated = msg.finished_reason == "length"
+            policy = policy_of(d)
+            repeats = d.get("repeats", 0) + 1 if fingerprint == d.get("last_work") else 0
+            idle, done = d.get("idle", 0), d.get("done_work", [])
+            if policy["name"] == AUTONOMOUS:
+                keys = round_keys(msg)
+                progress = made_progress(keys, set(done))
+                done = [*done, *keys][-4000:]
+            missing = pending_items(d)
+            unsent = d.get("sent_notes", 0) != len(d.get("supplements", []))
+            owed = missing if acceptance(d) or unsent or d.get("revision_source") or not (answer or media) else []
+            verdict = assess_completion(
+                policy,
+                msg.finished_reason,
+                owed=owed,
+                progress=progress,
+                answer=bool(answer or media),
+                idle=idle,
+                segments=len(d.get("answer_segments", [])),
+                continuations=d.get("continuations", 0) + 1,
+                repeats=repeats,
+                limit=self.cfg.run_continuation_limit,
+            )
+            idle = 0 if progress else idle + 1
             if (
-                d["request"].get("conversation")
+                verdict.outcome == "delivered"
+                and d["request"].get("conversation")
                 and msg.finished_reason in {"completed", "exceed_max_iters", "length"}
-                and not acceptance(d)
-                and d.get("sent_notes", 0) == len(d.get("supplements", []))
-                and (answer or media)
             ):
-                # The model stopped calling tools on its own, so its final text is the delivery.
+                # The model stopped calling tools, so its final text is the delivery.
+                if not await self.outputs_ready(row):
+                    return
+                parts = [*d.get("answer_segments", []), answer]
+                conclusion = join_segments(parts) if len(parts) > 1 else answer
+                reason = msg.finished_reason
+                detail = (
+                    f"模型输出达到长度上限，已续写 {len(parts) - 1} 次仍未结束，返回已输出的内容"
+                    if reason == "length" and len(parts) > 1
+                    else "模型输出达到长度上限，返回当前内容"
+                    if reason == "length"
+                    else "已达到单次回复的最大步数，返回当前结论"
+                    if reason == "exceed_max_iters"
+                    else "模型已返回媒体结果"
+                    if media and not answer
+                    else "回复已保存"
+                )
                 await self.store.move(
                     row,
                     "succeeded",
-                    "模型输出达到长度上限，返回当前内容"
-                    if truncated
-                    else "已达到单次回复的最大步数，返回当前结论"
-                    if capped
-                    else "模型已返回媒体结果"
-                    if media and not answer
-                    else "回复已保存",
+                    detail,
                     tokens=tokens,
                     usage=usage,
                     reason=None,
+                    idle=idle,
+                    done_work=done,
                     result={
                         "kind": "answer",
-                        "quality": "partial" if capped or truncated else "complete",
-                        "conclusion": answer,
-                        # The reply's own closing text is the answer, so the client shows it in place.
-                        "origin": "reply",
+                        "quality": verdict.quality,
+                        "conclusion": conclusion,
+                        # The reply's own closing text is the answer, so the client shows it in
+                        # place; an answer written over several rounds is shown once, whole.
+                        "origin": "reply" if conclusion == answer else "assembled",
                     },
                 )
                 return
-            fingerprint = body_hash(work)
-            repeats = d.get("repeats", 0) + 1 if fingerprint == d.get("last_work") else 0
-            missing = pending_items(d)
+            stalled = verdict.outcome == "await_user"
             count = d.get("continuations", 0) + 1
-            stalled = repeats >= 3 or count > self.cfg.run_continuation_limit
+            kept = [*d.get("answer_segments", []), answer] if verdict.reason == "length" else []
+            note = {
+                "iteration_cap": f"已达到单次回复的最大步数，第 {count} 次续跑以完成交付",
+                "length": f"回答因长度上限中断，第 {count} 次续写",
+            }.get(verdict.reason, f"本轮已结束，第 {count} 次续跑以完成交付")
             await self.store.move(
                 row,
                 "waiting_user" if stalled else "queued",
@@ -713,22 +1183,32 @@ class CoreRuns:
                 + "；".join(missing)
                 + "）。可继续执行、补充要求或取消。"
                 if stalled
-                else f"本轮已结束，第 {count} 次续跑以完成交付",
+                else note,
                 tokens=tokens,
                 usage=usage,
                 reason="stalled" if stalled else None,
+                made_progress=progress,
                 repeats=repeats,
                 last_work=fingerprint,
                 continuations=count,
+                idle=idle,
+                done_work=done,
+                answer_segments=kept,
                 continuation=None
                 if stalled
-                else {"reason": "incomplete", "count": count, "missing": missing},
+                else {
+                    "reason": verdict.reason,
+                    "count": count,
+                    "missing": missing,
+                    "tail": kept[-1][-160:] if kept else None,
+                },
             )
             return
-        if d["round"] >= d.get("round_limit", self.cfg.run_max_replies) or d["tokens"] >= d.get(
-            "token_limit", self.cfg.run_token_budget
+        if not autonomous(d) and (
+            d["round"] >= d.get("round_limit", self.cfg.run_max_replies)
+            or d["tokens"] >= d.get("token_limit", self.cfg.run_token_budget)
         ):
-            await self.store.move(row, "waiting_user", BUDGET, reason="budget")
+            await self.budget_boundary(row, d.get("made_progress", False))
             return
         msg = await asyncio.to_thread(self.conversation_input, row)
         claimed = await self.store.move(
@@ -917,7 +1397,7 @@ class CoreRuns:
                     raise ValueError("源报告清单已变更")
                 spec = {
                     "phase": "ppt",
-                    "deadline": d["deadline"],
+                    "deadline": d.get("deadline") or time.time() + self.cfg.run_timeout,
                     "python": str(self.cfg.ppt_python),
                     "script": str(
                         inside(
@@ -950,7 +1430,7 @@ class CoreRuns:
                 )
                 spec = {
                     "phase": phase,
-                    "deadline": d["deadline"],
+                    "deadline": d.get("deadline") or time.time() + self.cfg.run_timeout,
                     "python": str(self.cfg.report_python),
                     "source": str(source),
                     "source_sha256": d["asset"],
