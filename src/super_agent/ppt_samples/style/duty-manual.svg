@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
+  <rect x="0" y="0" width="1280" height="720" fill="#142D35"/>
+  <text x="72" y="73" font-size="23" fill="#F2FBFA" font-weight="600" text-anchor="start">现场手册    /    巡检记录</text>
+  <text x="1208" y="73" font-size="19" fill="#F2FBFA" font-weight="400" text-anchor="end">样张</text>
+  <path d="M72 106H1208" fill="none" stroke="#73E2CA" stroke-width="3"/>
+  <text x="72" y="228" font-size="54" fill="#F2FBFA" font-weight="700" text-anchor="start">一张记录，怎样让下一班接着查？</text>
+  <path d="M85 335H1208" fill="none" stroke="#73E2CA" stroke-width="3"/>
+  <circle cx="86" cy="335" r="13" fill="#73E2CA"/>
+  <text x="74" y="306" font-size="25" fill="#F2FBFA" font-weight="600" text-anchor="start">01   定位</text>
+  <text x="74" y="423" font-size="39" fill="#F2FBFA" font-weight="700" text-anchor="start">记下设备编号</text>
+  <text x="74" y="486" font-size="25" fill="#F2FBFA" font-weight="400" text-anchor="start">同时标注楼层与机位</text>
+  <circle cx="468" cy="335" r="13" fill="#73E2CA"/>
+  <text x="456" y="306" font-size="25" fill="#F2FBFA" font-weight="600" text-anchor="start">02   对照</text>
+  <text x="456" y="423" font-size="39" fill="#F2FBFA" font-weight="700" text-anchor="start">抄录本次读数</text>
+  <text x="456" y="486" font-size="25" fill="#F2FBFA" font-weight="400" text-anchor="start">附上次记录和采集时间</text>
+  <circle cx="850" cy="335" r="13" fill="#73E2CA"/>
+  <text x="838" y="306" font-size="25" fill="#F2FBFA" font-weight="600" text-anchor="start">03   交接</text>
+  <text x="838" y="423" font-size="39" fill="#F2FBFA" font-weight="700" text-anchor="start">列出待核事项</text>
+  <text x="838" y="486" font-size="25" fill="#F2FBFA" font-weight="400" text-anchor="start">注明复核人和下一次检查时间</text>
+  <text x="72" y="635" font-size="28" fill="#F2FBFA" font-weight="600" text-anchor="start">示例    机房 A-03    /    14:20 读数偏离上次记录，晚班复核仪表与系统时间。</text>
+</svg>

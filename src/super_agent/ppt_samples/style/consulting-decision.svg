@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
+  <rect x="0" y="0" width="1280" height="720" fill="#FAF9F5"/>
+  <text x="72" y="73" font-size="23" fill="#1C3445" font-weight="600" text-anchor="start">决策备忘录    /    配送试点</text>
+  <text x="1208" y="73" font-size="19" fill="#1C3445" font-weight="400" text-anchor="end">样张</text>
+  <path d="M72 106H1208" fill="none" stroke="#2B6685" stroke-width="3"/>
+  <text x="72" y="278" font-size="65" fill="#1C3445" font-weight="700" text-anchor="start">先试两家店，</text>
+  <text x="72" y="365" font-size="65" fill="#1C3445" font-weight="700" text-anchor="start">四周后再扩围</text>
+  <rect x="72" y="439" width="64" height="7" fill="#2B6685"/>
+  <text x="72" y="525" font-size="28" fill="#1C3445" font-weight="400" text-anchor="start">全区切换会同时改变 30 家店的排班。</text>
+  <text x="72" y="572" font-size="28" fill="#1C3445" font-weight="400" text-anchor="start">先在两类商圈各选一家店。</text>
+  <text x="680" y="213" font-size="26" fill="#2B6685" font-weight="700" text-anchor="start">01</text>
+  <text x="760" y="213" font-size="34" fill="#1C3445" font-weight="700" text-anchor="start">验证目标</text>
+  <text x="760" y="268" font-size="24" fill="#1C3445" font-weight="400" text-anchor="start">晚高峰准时率达到 95%。</text>
+  <path d="M680 314H1208" fill="none" stroke="#2B6685" stroke-width="1"/>
+  <text x="680" y="378" font-size="26" fill="#2B6685" font-weight="700" text-anchor="start">02</text>
+  <text x="760" y="378" font-size="34" fill="#1C3445" font-weight="700" text-anchor="start">成本约束</text>
+  <text x="760" y="433" font-size="24" fill="#1C3445" font-weight="400" text-anchor="start">每单配送费增幅不超过 1 元。</text>
+  <path d="M680 479H1208" fill="none" stroke="#2B6685" stroke-width="1"/>
+  <text x="680" y="543" font-size="26" fill="#2B6685" font-weight="700" text-anchor="start">03</text>
+  <text x="760" y="543" font-size="34" fill="#1C3445" font-weight="700" text-anchor="start">决策时间</text>
+  <text x="760" y="598" font-size="24" fill="#1C3445" font-weight="400" text-anchor="start">第四周提交同商圈对照结果。</text>
+</svg>

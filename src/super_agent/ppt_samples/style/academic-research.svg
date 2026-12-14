@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
+  <rect x="0" y="0" width="1280" height="720" fill="#F7F9F0"/>
+  <text x="72" y="73" font-size="23" fill="#193B34" font-weight="600" text-anchor="start">研究方法    /    样本量与估计精度</text>
+  <text x="1208" y="73" font-size="19" fill="#193B34" font-weight="400" text-anchor="end">样张</text>
+  <path d="M72 106H1208" fill="none" stroke="#11785F" stroke-width="3"/>
+  <text x="72" y="278" font-size="65" fill="#193B34" font-weight="700" text-anchor="start">样本量翻四倍，</text>
+  <text x="72" y="365" font-size="65" fill="#193B34" font-weight="700" text-anchor="start">标准误减半</text>
+  <rect x="72" y="439" width="64" height="7" fill="#11785F"/>
+  <text x="72" y="525" font-size="28" fill="#193B34" font-weight="400" text-anchor="start">独立同分布抽样，总体标准差为 σ。</text>
+  <text x="72" y="572" font-size="28" fill="#193B34" font-weight="400" text-anchor="start">均值的标准误为 σ / √n。</text>
+  <text x="699" y="221" font-size="25" fill="#193B34" font-weight="400" text-anchor="start">标准误  /  σ</text>
+  <path d="M700 245V552H1208" fill="none" stroke="#61887F" stroke-width="2"/>
+  <path d="M700 272L707 296L713 315L720 331L726 343L733 354L740 363L746 371L753 378L759 385L766 390L773 395L779 400L786 404L792 408L799 412L806 415L812 419L819 421L825 424L832 427L839 429L845 432L852 434L858 436L865 438L872 440L878 441L885 443L891 445L898 446L905 448L911 449L918 450L924 452L931 453L938 454L944 455L951 457L957 458L964 459L971 460L977 461L984 462L990 463L997 463L1004 464L1010 465L1017 466L1023 467L1030 468L1037 468L1043 469L1050 470L1056 470L1063 471L1070 472L1076 472L1083 473L1089 474L1096 474L1103 475L1109 476L1116 476L1122 477L1129 477L1136 478L1142 478L1149 479L1155 479L1162 480L1169 480L1175 481L1182 481L1188 482L1195 482" fill="none" stroke="#11785F" stroke-width="5"/>
+  <circle cx="700" cy="272" r="8" fill="#11785F"/>
+  <text x="700" y="596" font-size="24" fill="#193B34" font-weight="400" text-anchor="middle">25</text>
+  <text x="700" y="252" font-size="22" fill="#11785F" font-weight="600" text-anchor="middle">0.20</text>
+  <circle cx="799" cy="412" r="8" fill="#11785F"/>
+  <text x="799" y="596" font-size="24" fill="#193B34" font-weight="400" text-anchor="middle">100</text>
+  <text x="799" y="392" font-size="22" fill="#11785F" font-weight="600" text-anchor="middle">0.10</text>
+  <circle cx="964" cy="458.6666666666667" r="8" fill="#11785F"/>
+  <text x="964" y="596" font-size="24" fill="#193B34" font-weight="400" text-anchor="middle">225</text>
+  <text x="964" y="438.6666666666667" font-size="22" fill="#11785F" font-weight="600" text-anchor="middle">0.07</text>
+  <circle cx="1195" cy="482" r="8" fill="#11785F"/>
+  <text x="1195" y="596" font-size="24" fill="#193B34" font-weight="400" text-anchor="middle">400</text>
+  <text x="1195" y="462" font-size="22" fill="#11785F" font-weight="600" text-anchor="middle">0.05</text>
+  <text x="1200" y="650" font-size="22" fill="#193B34" font-weight="400" text-anchor="end">样本量 n</text>
+</svg>

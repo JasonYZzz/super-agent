@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
+  <rect x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+  <text x="72" y="73" font-size="23" fill="#0B2A48" font-weight="600" text-anchor="start">中国电建    /    水电枢纽工程</text>
+  <text x="1208" y="73" font-size="19" fill="#0B2A48" font-weight="400" text-anchor="end">样张</text>
+  <path d="M72 106H1208" fill="none" stroke="#004EA1" stroke-width="3"/>
+  <text x="72" y="228" font-size="54" fill="#0B2A48" font-weight="700" text-anchor="start">蓄水前，三项工作怎样衔接？</text>
+  <path d="M85 335H1208" fill="none" stroke="#004EA1" stroke-width="3"/>
+  <circle cx="86" cy="335" r="13" fill="#004EA1"/>
+  <text x="74" y="306" font-size="25" fill="#0B2A48" font-weight="600" text-anchor="start">01   施工</text>
+  <text x="74" y="423" font-size="39" fill="#0B2A48" font-weight="700" text-anchor="start">坝体完工</text>
+  <text x="74" y="486" font-size="25" fill="#0B2A48" font-weight="400" text-anchor="start">汇总分段施工与质检记录</text>
+  <circle cx="468" cy="335" r="13" fill="#004EA1"/>
+  <text x="456" y="306" font-size="25" fill="#0B2A48" font-weight="600" text-anchor="start">02   监测</text>
+  <text x="456" y="423" font-size="39" fill="#0B2A48" font-weight="700" text-anchor="start">建立基线</text>
+  <text x="456" y="486" font-size="25" fill="#0B2A48" font-weight="400" text-anchor="start">核对测点编号和初始读数</text>
+  <circle cx="850" cy="335" r="13" fill="#004EA1"/>
+  <text x="838" y="306" font-size="25" fill="#0B2A48" font-weight="600" text-anchor="start">03   验收</text>
+  <text x="838" y="423" font-size="39" fill="#0B2A48" font-weight="700" text-anchor="start">现场复核</text>
+  <text x="838" y="486" font-size="25" fill="#0B2A48" font-weight="400" text-anchor="start">逐项确认整改记录与签字</text>
+  <text x="72" y="635" font-size="28" fill="#0B2A48" font-weight="600" text-anchor="start">验收材料按坝段编号归档，方便从监测点追溯到施工记录。</text>
+</svg>

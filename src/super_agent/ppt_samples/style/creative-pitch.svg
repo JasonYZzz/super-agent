@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
+  <rect x="0" y="0" width="1280" height="720" fill="#E4F0C4"/>
+  <text x="72" y="73" font-size="23" fill="#153C31" font-weight="600" text-anchor="start">城市骑行    /    通勤推广提案</text>
+  <text x="1208" y="73" font-size="19" fill="#153C31" font-weight="400" text-anchor="end">样张</text>
+  <path d="M72 106H1208" fill="none" stroke="#17714D" stroke-width="3"/>
+  <text x="72" y="278" font-size="65" fill="#153C31" font-weight="700" text-anchor="start">让城市</text>
+  <text x="72" y="365" font-size="65" fill="#153C31" font-weight="700" text-anchor="start">骑起来</text>
+  <rect x="72" y="439" width="64" height="7" fill="#17714D"/>
+  <text x="72" y="525" font-size="28" fill="#153C31" font-weight="400" text-anchor="start">从地铁口到办公室的十分钟，</text>
+  <text x="72" y="572" font-size="28" fill="#153C31" font-weight="400" text-anchor="start">可以是一段骑行。</text>
+  <circle cx="750" cy="450" r="103" fill="#153C31"/>
+  <circle cx="750" cy="450" r="91" fill="#E4F0C4"/>
+  <circle cx="1110" cy="450" r="103" fill="#153C31"/>
+  <circle cx="1110" cy="450" r="91" fill="#E4F0C4"/>
+  <path d="M750 450L845 289 920 450Z M845 289H1037L920 450M1110 450L1012 235H1081M845 289L821 235M778 235H864" fill="none" stroke="#17714D" stroke-width="16"/>
+  <circle cx="920" cy="450" r="26" fill="#153C31"/>
+  <text x="930" y="633" font-size="24" fill="#153C31" font-weight="500" text-anchor="middle">地铁接驳站  /  海报主视觉</text>
+</svg>

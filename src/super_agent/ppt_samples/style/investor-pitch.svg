@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
+  <rect x="0" y="0" width="1280" height="720" fill="#1D292E"/>
+  <text x="72" y="73" font-size="23" fill="#FFF7E3" font-weight="600" text-anchor="start">融资路演    /    社区储能</text>
+  <text x="1208" y="73" font-size="19" fill="#FFF7E3" font-weight="400" text-anchor="end">样张</text>
+  <path d="M72 106H1208" fill="none" stroke="#DFBA75" stroke-width="3"/>
+  <text x="72" y="278" font-size="65" fill="#FFF7E3" font-weight="700" text-anchor="start">先验证一栋楼</text>
+  <text x="72" y="365" font-size="65" fill="#FFF7E3" font-weight="700" text-anchor="start">再复制到社区</text>
+  <rect x="72" y="439" width="64" height="7" fill="#DFBA75"/>
+  <text x="72" y="525" font-size="28" fill="#FFF7E3" font-weight="400" text-anchor="start">物业希望减少晚高峰用电成本。</text>
+  <text x="72" y="572" font-size="28" fill="#FFF7E3" font-weight="400" text-anchor="start">首轮资金将用于验证单站经济性。</text>
+  <text x="691" y="205" font-size="25" fill="#FFF7E3" font-weight="400" text-anchor="start">首轮资金用途  /  示例</text>
+  <rect x="691" y="253" width="300" height="84" fill="#DFBA75"/>
+  <rect x="991" y="253" width="125" height="84" fill="#8DB1AE"/>
+  <rect x="1116" y="253" width="75" height="84" fill="#DEE8E7"/>
+  <rect x="691" y="393" width="24" height="24" fill="#DFBA75"/>
+  <text x="740" y="416" font-size="27" fill="#FFF7E3" font-weight="400" text-anchor="start">设备与安装</text>
+  <text x="1191" y="416" font-size="30" fill="#FFF7E3" font-weight="700" text-anchor="end">60%</text>
+  <rect x="691" y="468" width="24" height="24" fill="#8DB1AE"/>
+  <text x="740" y="491" font-size="27" fill="#FFF7E3" font-weight="400" text-anchor="start">运行监测</text>
+  <text x="1191" y="491" font-size="30" fill="#FFF7E3" font-weight="700" text-anchor="end">25%</text>
+  <rect x="691" y="543" width="24" height="24" fill="#DEE8E7"/>
+  <text x="740" y="566" font-size="27" fill="#FFF7E3" font-weight="400" text-anchor="start">现场服务</text>
+  <text x="1191" y="566" font-size="30" fill="#FFF7E3" font-weight="700" text-anchor="end">15%</text>
+</svg>

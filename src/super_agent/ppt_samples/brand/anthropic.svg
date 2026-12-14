@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
+  <rect x="0" y="0" width="1280" height="720" fill="#FAF5ED"/>
+  <text x="72" y="73" font-size="23" fill="#221E1A" font-weight="600" text-anchor="start">Anthropic    /    模型评测</text>
+  <text x="1208" y="73" font-size="19" fill="#221E1A" font-weight="400" text-anchor="end">样张</text>
+  <path d="M72 106H1208" fill="none" stroke="#D97757" stroke-width="3"/>
+  <text x="72" y="278" font-size="65" fill="#221E1A" font-weight="700" text-anchor="start">怎样判断</text>
+  <text x="72" y="365" font-size="65" fill="#221E1A" font-weight="700" text-anchor="start">回答有用？</text>
+  <rect x="72" y="439" width="64" height="7" fill="#D97757"/>
+  <text x="72" y="525" font-size="28" fill="#221E1A" font-weight="400" text-anchor="start">把“好回答”拆成三项可核查的条件，</text>
+  <text x="72" y="572" font-size="28" fill="#221E1A" font-weight="400" text-anchor="start">再让两位评审独立打分。</text>
+  <text x="680" y="213" font-size="26" fill="#D97757" font-weight="700" text-anchor="start">01</text>
+  <text x="760" y="213" font-size="34" fill="#221E1A" font-weight="700" text-anchor="start">忠实原文</text>
+  <text x="760" y="268" font-size="24" fill="#221E1A" font-weight="400" text-anchor="start">逐条比对引用和原始段落。</text>
+  <path d="M680 314H1208" fill="none" stroke="#D97757" stroke-width="1"/>
+  <text x="680" y="378" font-size="26" fill="#D97757" font-weight="700" text-anchor="start">02</text>
+  <text x="760" y="378" font-size="34" fill="#221E1A" font-weight="700" text-anchor="start">回应问题</text>
+  <text x="760" y="433" font-size="24" fill="#221E1A" font-weight="400" text-anchor="start">检查每个子问题是否都有回答。</text>
+  <path d="M680 479H1208" fill="none" stroke="#D97757" stroke-width="1"/>
+  <text x="680" y="543" font-size="26" fill="#D97757" font-weight="700" text-anchor="start">03</text>
+  <text x="760" y="543" font-size="34" fill="#221E1A" font-weight="700" text-anchor="start">说明未知</text>
+  <text x="760" y="598" font-size="24" fill="#221E1A" font-weight="400" text-anchor="start">标出资料不足以支持的判断。</text>
+</svg>

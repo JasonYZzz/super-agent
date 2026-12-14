@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
+  <rect x="0" y="0" width="1280" height="720" fill="#2B2231"/>
+  <text x="72" y="73" font-size="23" fill="#FFF2D6" font-weight="600" text-anchor="start">产品发布    /    折叠阅读灯</text>
+  <text x="1208" y="73" font-size="19" fill="#FFF2D6" font-weight="400" text-anchor="end">样张</text>
+  <path d="M72 106H1208" fill="none" stroke="#FFB547" stroke-width="3"/>
+  <text x="72" y="278" font-size="65" fill="#FFF2D6" font-weight="700" text-anchor="start">一盏灯，</text>
+  <text x="72" y="365" font-size="65" fill="#FFF2D6" font-weight="700" text-anchor="start">两种姿态</text>
+  <rect x="72" y="439" width="64" height="7" fill="#FFB547"/>
+  <text x="72" y="525" font-size="28" fill="#FFF2D6" font-weight="400" text-anchor="start">展开，照亮整张书桌。</text>
+  <text x="72" y="572" font-size="28" fill="#FFF2D6" font-weight="400" text-anchor="start">折下，把光留在手边这本书上。</text>
+  <path d="M779 312L593 585H1070L897 312Z" fill="#554139"/>
+  <path d="M1098 564L1150 189 864 289" fill="none" stroke="#FFB547" stroke-width="21"/>
+  <rect x="746" y="286" width="215" height="32" fill="#FFB547" rx="15"/>
+  <rect x="997" y="561" width="213" height="25" fill="#FFB547" rx="10"/>
+  <circle cx="1150" cy="189" r="22" fill="#FFF2D6"/>
+  <path d="M696 540L817 548 936 540V569L817 577 696 569Z" fill="#FFF0BD"/>
+</svg>

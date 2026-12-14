@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
+  <rect x="0" y="0" width="1280" height="720" fill="#EFF4DD"/>
+  <text x="72" y="73" font-size="23" fill="#193924" font-weight="600" text-anchor="start">自然观察    /    叶脉</text>
+  <text x="1208" y="73" font-size="19" fill="#193924" font-weight="400" text-anchor="end">样张</text>
+  <path d="M72 106H1208" fill="none" stroke="#247044" stroke-width="3"/>
+  <text x="72" y="278" font-size="65" fill="#193924" font-weight="700" text-anchor="start">叶脉为什么</text>
+  <text x="72" y="365" font-size="65" fill="#193924" font-weight="700" text-anchor="start">一再分叉？</text>
+  <rect x="72" y="439" width="64" height="7" fill="#247044"/>
+  <text x="72" y="525" font-size="28" fill="#193924" font-weight="400" text-anchor="start">从叶柄沿着主脉往前看，</text>
+  <text x="72" y="572" font-size="28" fill="#193924" font-weight="400" text-anchor="start">细小的支脉把水送到叶片各处。</text>
+  <path d="M705 579Q621 206 1165 162Q1218 615 705 579Z" fill="#489450"/>
+  <path d="M705 579L1165 162Q1218 615 705 579Z" fill="#21714E"/>
+  <path d="M648 630L1158 169M784 507L761 342M784 507L971 510M866 433L850 268M866 433L1084 429M960 350L954 239M960 350L1116 337M1040 275L1043 219M1040 275L1124 262" fill="none" stroke="#DFE795" stroke-width="7"/>
+</svg>

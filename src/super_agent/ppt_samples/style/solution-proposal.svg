@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
+  <rect x="0" y="0" width="1280" height="720" fill="#F6F4ED"/>
+  <text x="72" y="73" font-size="23" fill="#1B3836" font-weight="600" text-anchor="start">解决方案    /    门店补货</text>
+  <text x="1208" y="73" font-size="19" fill="#1B3836" font-weight="400" text-anchor="end">样张</text>
+  <path d="M72 106H1208" fill="none" stroke="#176F6A" stroke-width="3"/>
+  <text x="72" y="228" font-size="54" fill="#1B3836" font-weight="700" text-anchor="start">把次日补货决定提前到闭店前</text>
+  <path d="M85 335H1208" fill="none" stroke="#176F6A" stroke-width="3"/>
+  <circle cx="86" cy="335" r="13" fill="#176F6A"/>
+  <text x="74" y="306" font-size="25" fill="#1B3836" font-weight="600" text-anchor="start">17:00</text>
+  <text x="74" y="423" font-size="39" fill="#1B3836" font-weight="700" text-anchor="start">核对货架</text>
+  <text x="74" y="486" font-size="25" fill="#1B3836" font-weight="400" text-anchor="start">扫描缺货商品与货架编号</text>
+  <circle cx="468" cy="335" r="13" fill="#176F6A"/>
+  <text x="456" y="306" font-size="25" fill="#1B3836" font-weight="600" text-anchor="start">18:00</text>
+  <text x="456" y="423" font-size="39" fill="#1B3836" font-weight="700" text-anchor="start">生成建议量</text>
+  <text x="456" y="486" font-size="25" fill="#1B3836" font-weight="400" text-anchor="start">结合在途库存和近七天销量</text>
+  <circle cx="850" cy="335" r="13" fill="#176F6A"/>
+  <text x="838" y="306" font-size="25" fill="#1B3836" font-weight="600" text-anchor="start">19:00</text>
+  <text x="838" y="423" font-size="39" fill="#1B3836" font-weight="700" text-anchor="start">店长确认</text>
+  <text x="838" y="486" font-size="25" fill="#1B3836" font-weight="400" text-anchor="start">核对异常数量并提交订单</text>
+  <text x="72" y="635" font-size="28" fill="#1B3836" font-weight="600" text-anchor="start">试点门店每天保留一份补货清单，次日核对到货量与缺货记录。</text>
+</svg>
