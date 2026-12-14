@@ -1,0 +1,338 @@
+[
+  {
+    "index": 1,
+    "filename": "image_001.webp",
+    "original_filename": "image_001.webp",
+    "asset_kind": "bitmap",
+    "svg_renderable": true,
+    "pptx_native_supported": true,
+    "source_kind": "html_image",
+    "source_ext": ".webp",
+    "pixel_width": 2000,
+    "pixel_height": 1125,
+    "pixel_ratio": 1.777778,
+    "display_ratio": 1.777778,
+    "occurrences": [
+      {
+        "occurrence_index": 1,
+        "source_ref": "components-of-agent-memory-zh_files/image_001.webp"
+      }
+    ],
+    "usage_count": 1
+  },
+  {
+    "index": 2,
+    "filename": "image_002.webp",
+    "original_filename": "image_002.webp",
+    "asset_kind": "bitmap",
+    "svg_renderable": true,
+    "pptx_native_supported": true,
+    "source_kind": "html_image",
+    "source_ext": ".webp",
+    "pixel_width": 2560,
+    "pixel_height": 1169,
+    "pixel_ratio": 2.189906,
+    "display_ratio": 2.189906,
+    "occurrences": [
+      {
+        "occurrence_index": 2,
+        "source_ref": "components-of-agent-memory-zh_files/image_002.webp"
+      }
+    ],
+    "usage_count": 1
+  },
+  {
+    "index": 3,
+    "filename": "image_003.webp",
+    "original_filename": "image_003.webp",
+    "asset_kind": "bitmap",
+    "svg_renderable": true,
+    "pptx_native_supported": true,
+    "source_kind": "html_image",
+    "source_ext": ".webp",
+    "pixel_width": 2560,
+    "pixel_height": 1169,
+    "pixel_ratio": 2.189906,
+    "display_ratio": 2.189906,
+    "occurrences": [
+      {
+        "occurrence_index": 3,
+        "source_ref": "components-of-agent-memory-zh_files/image_003.webp"
+      }
+    ],
+    "usage_count": 1
+  },
+  {
+    "index": 4,
+    "filename": "image_004.webp",
+    "original_filename": "image_004.webp",
+    "asset_kind": "bitmap",
+    "svg_renderable": true,
+    "pptx_native_supported": true,
+    "source_kind": "html_image",
+    "source_ext": ".webp",
+    "pixel_width": 2560,
+    "pixel_height": 1440,
+    "pixel_ratio": 1.777778,
+    "display_ratio": 1.777778,
+    "occurrences": [
+      {
+        "occurrence_index": 4,
+        "source_ref": "components-of-agent-memory-zh_files/image_004.webp"
+      }
+    ],
+    "usage_count": 1
+  },
+  {
+    "index": 5,
+    "filename": "image_005.webp",
+    "original_filename": "image_005.webp",
+    "asset_kind": "bitmap",
+    "svg_renderable": true,
+    "pptx_native_supported": true,
+    "source_kind": "html_image",
+    "source_ext": ".webp",
+    "pixel_width": 2560,
+    "pixel_height": 1696,
+    "pixel_ratio": 1.509434,
+    "display_ratio": 1.509434,
+    "occurrences": [
+      {
+        "occurrence_index": 5,
+        "source_ref": "components-of-agent-memory-zh_files/image_005.webp"
+      }
+    ],
+    "usage_count": 1
+  },
+  {
+    "index": 6,
+    "filename": "image_006.webp",
+    "original_filename": "image_006.webp",
+    "asset_kind": "bitmap",
+    "svg_renderable": true,
+    "pptx_native_supported": true,
+    "source_kind": "html_image",
+    "source_ext": ".webp",
+    "pixel_width": 2560,
+    "pixel_height": 1540,
+    "pixel_ratio": 1.662338,
+    "display_ratio": 1.662338,
+    "occurrences": [
+      {
+        "occurrence_index": 6,
+        "source_ref": "components-of-agent-memory-zh_files/image_006.webp"
+      }
+    ],
+    "usage_count": 1
+  },
+  {
+    "index": 7,
+    "filename": "image_007.webp",
+    "original_filename": "image_007.webp",
+    "asset_kind": "bitmap",
+    "svg_renderable": true,
+    "pptx_native_supported": true,
+    "source_kind": "html_image",
+    "source_ext": ".webp",
+    "pixel_width": 2560,
+    "pixel_height": 1169,
+    "pixel_ratio": 2.189906,
+    "display_ratio": 2.189906,
+    "occurrences": [
+      {
+        "occurrence_index": 7,
+        "source_ref": "components-of-agent-memory-zh_files/image_007.webp"
+      }
+    ],
+    "usage_count": 1
+  },
+  {
+    "index": 8,
+    "filename": "image_008.webp",
+    "original_filename": "image_008.webp",
+    "asset_kind": "bitmap",
+    "svg_renderable": true,
+    "pptx_native_supported": true,
+    "source_kind": "html_image",
+    "source_ext": ".webp",
+    "pixel_width": 2560,
+    "pixel_height": 1400,
+    "pixel_ratio": 1.828571,
+    "display_ratio": 1.828571,
+    "occurrences": [
+      {
+        "occurrence_index": 8,
+        "source_ref": "components-of-agent-memory-zh_files/image_008.webp"
+      }
+    ],
+    "usage_count": 1
+  },
+  {
+    "index": 9,
+    "filename": "image_009.webp",
+    "original_filename": "image_009.webp",
+    "asset_kind": "bitmap",
+    "svg_renderable": true,
+    "pptx_native_supported": true,
+    "source_kind": "html_image",
+    "source_ext": ".webp",
+    "pixel_width": 2560,
+    "pixel_height": 1757,
+    "pixel_ratio": 1.457029,
+    "display_ratio": 1.457029,
+    "occurrences": [
+      {
+        "occurrence_index": 9,
+        "source_ref": "components-of-agent-memory-zh_files/image_009.webp"
+      }
+    ],
+    "usage_count": 1
+  },
+  {
+    "index": 10,
+    "filename": "image_010.webp",
+    "original_filename": "image_010.webp",
+    "asset_kind": "bitmap",
+    "svg_renderable": true,
+    "pptx_native_supported": true,
+    "source_kind": "html_image",
+    "source_ext": ".webp",
+    "pixel_width": 2560,
+    "pixel_height": 1169,
+    "pixel_ratio": 2.189906,
+    "display_ratio": 2.189906,
+    "occurrences": [
+      {
+        "occurrence_index": 10,
+        "source_ref": "components-of-agent-memory-zh_files/image_010.webp"
+      }
+    ],
+    "usage_count": 1
+  },
+  {
+    "index": 11,
+    "filename": "image_011.webp",
+    "original_filename": "image_011.webp",
+    "asset_kind": "bitmap",
+    "svg_renderable": true,
+    "pptx_native_supported": true,
+    "source_kind": "html_image",
+    "source_ext": ".webp",
+    "pixel_width": 2560,
+    "pixel_height": 1168,
+    "pixel_ratio": 2.191781,
+    "display_ratio": 2.191781,
+    "occurrences": [
+      {
+        "occurrence_index": 11,
+        "source_ref": "components-of-agent-memory-zh_files/image_011.webp"
+      }
+    ],
+    "usage_count": 1
+  },
+  {
+    "index": 12,
+    "filename": "image_012.webp",
+    "original_filename": "image_012.webp",
+    "asset_kind": "bitmap",
+    "svg_renderable": true,
+    "pptx_native_supported": true,
+    "source_kind": "html_image",
+    "source_ext": ".webp",
+    "pixel_width": 2560,
+    "pixel_height": 2462,
+    "pixel_ratio": 1.039805,
+    "display_ratio": 1.039805,
+    "occurrences": [
+      {
+        "occurrence_index": 12,
+        "source_ref": "components-of-agent-memory-zh_files/image_012.webp"
+      }
+    ],
+    "usage_count": 1
+  },
+  {
+    "index": 13,
+    "filename": "image_013.webp",
+    "original_filename": "image_013.webp",
+    "asset_kind": "bitmap",
+    "svg_renderable": true,
+    "pptx_native_supported": true,
+    "source_kind": "html_image",
+    "source_ext": ".webp",
+    "pixel_width": 2560,
+    "pixel_height": 1433,
+    "pixel_ratio": 1.786462,
+    "display_ratio": 1.786462,
+    "occurrences": [
+      {
+        "occurrence_index": 13,
+        "source_ref": "components-of-agent-memory-zh_files/image_013.webp"
+      }
+    ],
+    "usage_count": 1
+  },
+  {
+    "index": 14,
+    "filename": "image_014.webp",
+    "original_filename": "image_014.webp",
+    "asset_kind": "bitmap",
+    "svg_renderable": true,
+    "pptx_native_supported": true,
+    "source_kind": "html_image",
+    "source_ext": ".webp",
+    "pixel_width": 2560,
+    "pixel_height": 1169,
+    "pixel_ratio": 2.189906,
+    "display_ratio": 2.189906,
+    "occurrences": [
+      {
+        "occurrence_index": 14,
+        "source_ref": "components-of-agent-memory-zh_files/image_014.webp"
+      }
+    ],
+    "usage_count": 1
+  },
+  {
+    "index": 15,
+    "filename": "image_015.webp",
+    "original_filename": "image_015.webp",
+    "asset_kind": "bitmap",
+    "svg_renderable": true,
+    "pptx_native_supported": true,
+    "source_kind": "html_image",
+    "source_ext": ".webp",
+    "pixel_width": 2560,
+    "pixel_height": 1214,
+    "pixel_ratio": 2.108731,
+    "display_ratio": 2.108731,
+    "occurrences": [
+      {
+        "occurrence_index": 15,
+        "source_ref": "components-of-agent-memory-zh_files/image_015.webp"
+      }
+    ],
+    "usage_count": 1
+  },
+  {
+    "index": 16,
+    "filename": "image_016.webp",
+    "original_filename": "image_016.webp",
+    "asset_kind": "bitmap",
+    "svg_renderable": true,
+    "pptx_native_supported": true,
+    "source_kind": "html_image",
+    "source_ext": ".webp",
+    "pixel_width": 2560,
+    "pixel_height": 1208,
+    "pixel_ratio": 2.119205,
+    "display_ratio": 2.119205,
+    "occurrences": [
+      {
+        "occurrence_index": 16,
+        "source_ref": "components-of-agent-memory-zh_files/image_016.webp"
+      }
+    ],
+    "usage_count": 1
+  }
+]

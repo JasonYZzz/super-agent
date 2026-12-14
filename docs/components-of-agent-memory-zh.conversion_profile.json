@@ -1,0 +1,28 @@
+{
+  "schema": "ppt-master.source_to_md.profile.v1",
+  "converter": "doc_to_md.py",
+  "conversion_type": "html",
+  "source": {
+    "path": "components-of-agent-memory-zh.html",
+    "name": "components-of-agent-memory-zh.html",
+    "suffix": ".html",
+    "kind": "file",
+    "exists": true,
+    "size_bytes": 1982584
+  },
+  "outputs": {
+    "markdown": "components-of-agent-memory-zh.md",
+    "asset_dir": "components-of-agent-memory-zh_files",
+    "image_manifest": "components-of-agent-memory-zh_files/image_manifest.json",
+    "image_count": 16
+  },
+  "markdown": {
+    "line_count": 239,
+    "char_count": 13785,
+    "heading_count": 12,
+    "table_count": 0,
+    "image_ref_count": 16,
+    "link_count": 59
+  },
+  "warnings": []
+}
