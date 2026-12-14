@@ -52,7 +52,7 @@ export function TeamPanel({ team, currentSessionId, review, leader }: TeamPanelP
 		return (
 			<section className="grid gap-3 px-2 text-sm">
 				<h3 className="flex items-center gap-2 font-semibold">
-					{leader && <BotAvatar agent={leader} name={t('teamReview.mode')} />}
+					{leader && <BotAvatar agent={leader} name={t('teamReview.chip')} />}
 					{t('teamReview.heading', { revision: review.revision, count: review.count })}
 				</h3>
 				<ul>

@@ -40,6 +40,21 @@ function applyDensity(): Density {
 
 applyDensity();
 
+// Browsers match :focus-visible on text fields even after a mouse click.
+// Track Tab navigation separately so typing after a click doesn't restore the outline.
+document.addEventListener(
+	'pointerdown',
+	() => document.documentElement.removeAttribute('data-tab-focus'),
+	true,
+);
+document.addEventListener(
+	'keydown',
+	(event) => {
+		if (event.key === 'Tab') document.documentElement.setAttribute('data-tab-focus', '');
+	},
+	true,
+);
+
 createRoot(document.getElementById('root')!).render(
 	<StrictMode>
 		<TooltipProvider>

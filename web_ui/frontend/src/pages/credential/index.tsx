@@ -16,17 +16,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Separator } from '@/components/ui/separator';
-import {
-	Sidebar,
-	SidebarContent,
-	SidebarGroup,
-	SidebarGroupContent,
-	SidebarGroupLabel,
-	SidebarHeader,
-	SidebarMenu,
-	SidebarMenuButton,
-	SidebarMenuItem,
-} from '@/components/ui/sidebar';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
 	Table,
@@ -296,7 +285,7 @@ function DetailPanel({ credential, schema, onEdit, onDelete }: DetailPanelProps)
 				([key, prop]) => key !== 'id' && key !== 'type' && prop.const === undefined,
 			)
 		: Object.entries(credential.data)
-				.filter(([key]) => key !== 'id' && key !== 'type')
+				.filter(([key]) => key === 'name')
 				.map(
 					([key]) =>
 						[key, { title: key, writeOnly: false }] as [
@@ -327,6 +316,7 @@ function DetailPanel({ credential, schema, onEdit, onDelete }: DetailPanelProps)
 						size="icon-sm"
 						variant="ghost"
 						className="text-text-tertiary hover:text-foreground"
+						aria-label={t('common.edit')}
 						onClick={onEdit}
 						disabled={!credential.editable}
 						tooltip={credential.editable ? undefined : t('common.readOnlyTooltip')}
@@ -337,6 +327,7 @@ function DetailPanel({ credential, schema, onEdit, onDelete }: DetailPanelProps)
 						size="icon-sm"
 						variant="ghost"
 						className="text-text-tertiary hover:bg-destructive/8 hover:text-destructive"
+						aria-label={t('common.delete')}
 						onClick={onDelete}
 						disabled={!credential.editable}
 						tooltip={credential.editable ? undefined : t('common.readOnlyTooltip')}
@@ -465,13 +456,13 @@ function DetailPanel({ credential, schema, onEdit, onDelete }: DetailPanelProps)
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
-export const CredentialPage = () => {
+export const CredentialPanel = () => {
 	const { t } = useTranslation();
-	const { credentials, loading, remove, refetch } = useCredentials();
+	const { credentials, loading, error, remove, refetch } = useCredentials();
 	const [schemas, setSchemas] = useState<CredentialSchema[]>([]);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [createOpen, setCreateOpen] = useState(false);
-	const [createDefaultType, setCreateDefaultType] = useState<string | undefined>();
+
 	const [editOpen, setEditOpen] = useState(false);
 	const [deleteOpen, setDeleteOpen] = useState(false);
 
@@ -494,27 +485,6 @@ export const CredentialPage = () => {
 					(selectedCredential.data.type as string),
 			) ?? null)
 		: null;
-
-	// Group credentials by type, then list all schema types (even empty ones)
-	const groupedByType: Array<{ type: string; title: string; records: CredentialView[] }> =
-		schemas.map((s) => {
-			const type = s.properties.type?.const as string;
-			return {
-				type,
-				title: s.title,
-				records: credentials.filter((c) => c.data.type === type),
-			};
-		});
-
-	// Split providers so the user's actual configuration leads, and the
-	// (mostly empty) "add a provider" entries don't drown it out.
-	const configuredGroups = groupedByType.filter((g) => g.records.length > 0);
-	const totalConfigured = configuredGroups.reduce((n, g) => n + g.records.length, 0);
-
-	const handleOpenCreate = useCallback((type?: string) => {
-		setCreateDefaultType(type);
-		setCreateOpen(true);
-	}, []);
 
 	const handleDelete = useCallback(async () => {
 		if (!selectedCredential) return;
@@ -540,123 +510,64 @@ export const CredentialPage = () => {
 				<Button
 					size="icon"
 					aria-label={t('credential.addProvider')}
-					onClick={() => handleOpenCreate()}
+					onClick={() => setCreateOpen(true)}
 				>
 					<Plus />
 				</Button>
 			</div>
-			{/* Left sidebar */}
-			<Sidebar collapsible="none" className="border-r border-sidebar-border max-md:hidden">
-				<SidebarHeader className={'flex flex-col p-[20px_18px_14px] gap-y-1'}>
-					<div className="text-xl font-medium tracking-[-0.02em] text-foreground">
-						{t('common.credential')}
-					</div>
-					<div className="text-text-tertiary text-xs">{t('credential.subtitle')}</div>
-				</SidebarHeader>
-				{/*<Separator />*/}
-				<SidebarContent>
-					{loading ? (
-						<div className="flex flex-col gap-y-2 p-4">
-							{Array.from({ length: 3 }).map((_, i) => (
-								<Skeleton key={i} className="h-8 rounded" />
-							))}
-						</div>
-					) : groupedByType.length === 0 ? (
-						<Empty className="border-none py-8">
-							<EmptyHeader>
-								<EmptyTitle>{t('credential.noProviders')}</EmptyTitle>
-							</EmptyHeader>
-						</Empty>
-					) : (
-						<>
-							{/* Configured credentials lead — this is what the user actually set up. */}
-							{configuredGroups.length > 0 && (
-								<SidebarGroup className="mt-6 px-2 py-0">
-									<SidebarGroupLabel className="justify-between">
-										{t('credential.configured')}
-										<span className="text-[10px] text-text-data font-mono">
-											{totalConfigured}
-										</span>
-									</SidebarGroupLabel>
-									<SidebarGroupContent>
-										{configuredGroups.map(({ type, title, records }) => (
-											<SidebarGroup key={type} className="mt-3 px-0 py-0">
-												<SidebarGroupLabel>{title}</SidebarGroupLabel>
-												<SidebarGroupContent>
-													<SidebarMenu>
-														{records.map((rec) => {
-															const name =
-																(rec.data.name as
-																	| string
-																	| undefined) ?? rec.id;
-															return (
-																<SidebarMenuItem key={rec.id}>
-																	<SidebarMenuButton
-																		isActive={
-																			selectedId === rec.id
-																		}
-																		onClick={() =>
-																			setSelectedId(rec.id)
-																		}
-																	>
-																		<span className="min-w-0 flex-1 truncate">
-																			{name}
-																		</span>
-																		{!rec.editable && (
-																			<Badge
-																				variant="secondary"
-																				className="text-[10px] px-1 py-0"
-																				title={t(
-																					'common.readOnlyTooltip',
-																				)}
-																			>
-																				{t(
-																					'common.readOnly',
-																				)}
-																			</Badge>
-																		)}
-																	</SidebarMenuButton>
-																</SidebarMenuItem>
-															);
-														})}
-													</SidebarMenu>
-												</SidebarGroupContent>
-											</SidebarGroup>
-										))}
-									</SidebarGroupContent>
-								</SidebarGroup>
-							)}
-
-							{/* Add credential — every provider is an entry point (including
-							    configured ones, to add more under the same provider). */}
-							<SidebarGroup className="mt-5 px-2 py-0">
-								<SidebarGroupLabel>{t('credential.addProvider')}</SidebarGroupLabel>
-								<SidebarGroupContent>
-									<SidebarMenu>
-										{groupedByType.map(({ type, title }) => (
-											<SidebarMenuItem key={type}>
-												<SidebarMenuButton
-													onClick={() => handleOpenCreate(type)}
-												>
-													<Plus />
-													<span className="min-w-0 flex-1 truncate">
-														{title}
-													</span>
-												</SidebarMenuButton>
-											</SidebarMenuItem>
-										))}
-									</SidebarMenu>
-								</SidebarGroupContent>
-							</SidebarGroup>
-						</>
-					)}
-				</SidebarContent>
-			</Sidebar>
-
+			<aside className="hidden min-h-0 w-52 shrink-0 flex-col gap-3 border-r p-3 md:flex">
+				<div className="flex items-center justify-between gap-2">
+					<h3 className="text-sm font-medium">
+						{t('credential.configured')} · {credentials.length}
+					</h3>
+					<Button
+						size="icon-sm"
+						variant="outline"
+						aria-label={t('credential.addProvider')}
+						tooltip={t('credential.addProvider')}
+						onClick={() => setCreateOpen(true)}
+					>
+						<Plus />
+					</Button>
+				</div>
+				{loading && !credentials.length && <Skeleton className="h-10" />}
+				<ul className="min-h-0 overflow-y-auto">
+					{credentials.map((record) => {
+						const type = record.data.type as string;
+						const provider =
+							schemas.find((s) => s.properties.type?.const === type)?.title ?? type;
+						return (
+							<li key={record.id}>
+								<button
+									className="grid w-full min-w-0 gap-1 rounded-md p-2 text-left hover:bg-muted aria-pressed:bg-muted"
+									aria-pressed={selectedId === record.id}
+									onClick={() => setSelectedId(record.id)}
+								>
+									<span className="truncate font-medium">
+										{(record.data.name as string) || record.id}
+									</span>
+									<span className="truncate text-xs text-muted-foreground">
+										{provider}
+										{!record.editable && ' · ' + t('common.readOnly')}
+									</span>
+								</button>
+							</li>
+						);
+					})}
+				</ul>
+			</aside>
 			{/* Right detail */}
-			<main className="min-w-0 flex-1 overflow-hidden bg-canvas">
-				{selectedCredential ? (
+			<main className="min-w-0 min-h-0 flex-1 overflow-hidden bg-canvas">
+				{error ? (
+					<div role="alert" className="p-4">
+						{error.message}
+						<Button variant="link" onClick={() => void refetch()}>
+							{t('error.retry')}
+						</Button>
+					</div>
+				) : selectedCredential ? (
 					<DetailPanel
+						key={selectedCredential.id}
 						credential={selectedCredential}
 						schema={selectedSchema}
 						onEdit={() => setEditOpen(true)}
@@ -666,9 +577,19 @@ export const CredentialPage = () => {
 					<div className="flex h-full items-center justify-center">
 						<Empty className="border-none">
 							<EmptyHeader>
-								<EmptyTitle>{t('credential.selectHint')}</EmptyTitle>
+								<EmptyTitle>
+									{t(
+										credentials.length
+											? 'credential.selectHint'
+											: 'credential.emptyTitle',
+									)}
+								</EmptyTitle>
 								<EmptyDescription>
-									{t('credential.selectHintDescription')}
+									{t(
+										credentials.length
+											? 'credential.selectHintDescription'
+											: 'credential.emptyHint',
+									)}
 								</EmptyDescription>
 							</EmptyHeader>
 						</Empty>
@@ -677,20 +598,26 @@ export const CredentialPage = () => {
 			</main>
 
 			{/* Dialogs */}
-			<CreateCredentialDialog
-				open={createOpen}
-				onOpenChange={setCreateOpen}
-				defaultType={createDefaultType}
-				onCreated={() => refetch()}
-			/>
+			{createOpen && (
+				<CreateCredentialDialog
+					open={createOpen}
+					onOpenChange={setCreateOpen}
+					onCreated={(id) => {
+						setSelectedId(id);
+						void refetch();
+					}}
+				/>
+			)}
 			{selectedCredential && (
 				<>
-					<EditCredentialDialog
-						open={editOpen}
-						onOpenChange={setEditOpen}
-						credential={selectedCredential}
-						onUpdated={() => refetch()}
-					/>
+					{editOpen && (
+						<EditCredentialDialog
+							open={editOpen}
+							onOpenChange={setEditOpen}
+							credential={selectedCredential}
+							onUpdated={() => refetch()}
+						/>
+					)}
 					<DeleteDialog
 						open={deleteOpen}
 						onOpenChange={setDeleteOpen}
@@ -701,6 +628,7 @@ export const CredentialPage = () => {
 								selectedCredential.id,
 						})}
 						description={t('common.deleteDescription')}
+						confirmLabel={t('common.delete')}
 						onConfirm={handleDelete}
 					/>
 				</>

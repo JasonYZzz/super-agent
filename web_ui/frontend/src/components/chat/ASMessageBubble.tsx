@@ -10,11 +10,9 @@ import type {
 	ToolResultBlock,
 } from '@agentscope-ai/agentscope/message';
 import {
-	Check,
 	ChevronRight,
 	CirclePlay,
 	CornerDownRight,
-	Copy,
 	FileText,
 	FileVideo2,
 	Loader2,
@@ -23,10 +21,13 @@ import {
 import * as mime from 'mime-types';
 import { memo, useEffect, useRef, useState } from 'react';
 
+import { AnswerSources } from './AnswerSources';
+import { CopyButton } from './MessageActions';
 import { TimelineStage, type TimelineStageKind } from './TimelineStage';
 import { renderToolCall } from './tool-renderers';
 import { countDiffStats, DiffStats, getResultDiff } from './tool-renderers/_shared';
 import type { TFunction, ToolCallWithResult } from './tool-renderers/types';
+import type { Run } from '@/api/runs';
 import { Markdown } from '@/components/markdown';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
@@ -38,7 +39,6 @@ import {
 	AttachmentTitle,
 } from '@/components/ui/attachment.tsx';
 import { Bubble, BubbleContent } from '@/components/ui/bubble.tsx';
-import { Button } from '@/components/ui/button';
 import {
 	Collapsible,
 	CollapsibleContent,
@@ -48,7 +48,7 @@ import { Message, MessageFooter, MessageContent } from '@/components/ui/message'
 import { useAudioBlock, useReplayController } from '@/context/AudioContext';
 import { useTranslation } from '@/i18n/useI18n';
 import { cn } from '@/lib/utils';
-import { copyToClipboard, formatTime } from '@/utils/common';
+import { formatTime } from '@/utils/common';
 import 'streamdown/styles.css';
 
 /**
@@ -218,6 +218,26 @@ function groupToolCalls(content: ContentBlock[]): ExtendedContentBlock[] {
 	return result;
 }
 
+export function ActivityBlocks({ blocks }: { blocks: ContentBlock[] }) {
+	return groupToolCalls(blocks).map((block, index) => <ASBlock key={index} block={block} />);
+}
+
+export function ActivityDuration({ blocks, elapsed }: { blocks: ContentBlock[]; elapsed: number }) {
+	const { t } = useTranslation();
+	const thinking = blocks.reduce(
+		(sum, block) =>
+			sum + (block.type === 'thinking' && block.finished_at ? thinkingDuration(block, 0) : 0),
+		0,
+	);
+	return (
+		<span>
+			{t(thinking > 0 ? 'run.thoughtFor' : 'run.elapsed', {
+				duration: formatTime(thinking || Math.max(0, elapsed)),
+			})}
+		</span>
+	);
+}
+
 const AUDIO_WAVE_LINES: Array<{ x: number; y1: number; y2: number }> = [
 	{ x: 2, y1: 10, y2: 13 },
 	{ x: 6, y1: 6, y2: 17 },
@@ -369,35 +389,6 @@ function AudioInlineControl({ block }: { block: DataBlock }) {
 	);
 }
 
-/**
- * Copies the message's text to the clipboard, flipping to a check mark
- * for a moment so the click has visible feedback. Hidden until the
- * message is hovered on pointer devices; always visible on touch.
- */
-export function CopyButton({ text }: { text: string }) {
-	const { t } = useTranslation();
-	const [copied, setCopied] = useState(false);
-
-	const handleCopy = async () => {
-		if (!(await copyToClipboard(text))) return;
-		setCopied(true);
-		setTimeout(() => setCopied(false), 2000);
-	};
-
-	return (
-		<Button
-			variant="ghost"
-			size="icon-xs"
-			className="text-muted-foreground"
-			tooltip={t('messageBubble.copy')}
-			aria-label={t('messageBubble.copy')}
-			onClick={handleCopy}
-		>
-			{copied ? <Check /> : <Copy />}
-		</Button>
-	);
-}
-
 const MCP_TOOL_PREFIX = 'mcp__';
 
 // Task-management tools are all surfaced under one "updated todos" summary.
@@ -465,6 +456,10 @@ function summarizeToolGroup(calls: ToolCallWithResult[], t: TFunction) {
 }
 
 interface MessageBubbleProps {
+	sourceRun?: Run;
+	sourceBlocks?: ContentBlock[];
+	hideUsage?: boolean;
+	foldCompleted?: boolean;
 	message: Msg;
 	onUserConfirm: (
 		toolCallBlock: ToolCallBlock,
@@ -491,7 +486,13 @@ interface MessageBubbleProps {
  * When `content` is empty and the message is still running, the bubble
  * body is omitted entirely so only the bottom status row renders.
  */
-function ASMessageBubbleComponent({ message }: MessageBubbleProps) {
+function ASMessageBubbleComponent({
+	message,
+	hideUsage,
+	foldCompleted,
+	sourceRun,
+	sourceBlocks,
+}: MessageBubbleProps) {
 	const isUser = message.role === 'user';
 	const { t } = useTranslation();
 
@@ -516,11 +517,23 @@ function ASMessageBubbleComponent({ message }: MessageBubbleProps) {
 		(b): b is DataBlock => b.type === 'data' && b.source.media_type.split('/')[0] === 'audio',
 	);
 
-	const blocks = groupToolCalls(message.content);
+	const fold = foldCompleted && !isUser && !isRunning;
+	const lastTool = fold
+		? message.content.reduce(
+				(last, block, index) =>
+					block.type === 'tool_call' || block.type === 'tool_result' ? index : last,
+				-1,
+			)
+		: -1;
+	const inTrace = (block: ContentBlock, index: number) =>
+		fold && (block.type === 'thinking' || (index <= lastTool && block.type !== 'data'));
+	const trace = message.content.filter(inTrace);
+	const visible = message.content.filter((block, index) => !inTrace(block, index));
+	const blocks = groupToolCalls(visible);
 
 	// What the copy button hands over — the prose of the message, without
 	// the tool calls and attachments around it.
-	const plainText = message.content
+	const plainText = visible
 		.filter((b): b is TextBlock => b.type === 'text')
 		.map((b) => b.text)
 		.join('\n\n');
@@ -533,6 +546,14 @@ function ASMessageBubbleComponent({ message }: MessageBubbleProps) {
 	return (
 		<Message align={isUser ? 'end' : 'start'} data-role={message.role}>
 			<MessageContent>
+				{trace.length > 0 && (
+					<details className="text-sm text-muted-foreground" data-message-activity>
+						<summary className="cursor-pointer py-2">
+							<ActivityDuration blocks={trace} elapsed={elapsedSeconds} />
+						</summary>
+						<ActivityBlocks blocks={trace} />
+					</details>
+				)}
 				{blocks
 					.filter((block) => block.type !== 'data')
 					.map((block, index) =>
@@ -588,12 +609,17 @@ function ASMessageBubbleComponent({ message }: MessageBubbleProps) {
 								<Loader2 className="size-3 animate-spin" aria-hidden="true" />
 								{t('messageBubble.running')} · {elapsedText}
 							</span>
-						) : hasUsage ? (
+						) : hasUsage && !hideUsage && !trace.length ? (
 							<details className="group/usage text-muted-foreground">
 								<summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
 									{elapsedText}
-									<span className="sr-only">{t('messageBubble.usageDetails')}</span>
-									<ChevronRight aria-hidden="true" className="size-3 group-open/usage:rotate-90" />
+									<span className="sr-only">
+										{t('messageBubble.usageDetails')}
+									</span>
+									<ChevronRight
+										aria-hidden="true"
+										className="size-3 group-open/usage:rotate-90"
+									/>
 								</summary>
 								<p className="mt-1 tabular-nums">
 									{t('messageBubble.usage', {
@@ -606,7 +632,16 @@ function ASMessageBubbleComponent({ message }: MessageBubbleProps) {
 						{audioBlocks.map((block) => (
 							<AudioInlineControl key={block.id} block={block} />
 						))}
-						{plainText && <CopyButton text={plainText} />}
+						<div className="flex items-center">
+							{plainText && <CopyButton text={plainText} />}
+							{!isRunning && (foldCompleted || sourceRun) && (
+								<AnswerSources
+									text={plainText}
+									blocks={sourceBlocks ?? message.content}
+									run={sourceRun}
+								/>
+							)}
+						</div>
 					</MessageFooter>
 				)}
 			</MessageContent>
@@ -625,7 +660,11 @@ export const ASMessageBubble = memo(ASMessageBubbleComponent);
 
 /** First non-empty line of a thinking text, stripped of markdown marks, ~40 chars. */
 function thinkingPreview(text: string): string {
-	const line = text.trim().split(/\r?\n/).find((l) => l.trim()) ?? '';
+	const line =
+		text
+			.trim()
+			.split(/\r?\n/)
+			.find((l) => l.trim()) ?? '';
 	const clean = line.replace(/[#>*`_~]/g, '').trim();
 	return clean.length > 40 ? clean.slice(0, 40) + '…' : clean;
 }
@@ -659,7 +698,11 @@ function ThinkingBlockView({ block }: { block: ThinkingBlock }) {
 	return (
 		<Collapsible>
 			<CollapsibleTrigger asChild>
-				<button type="button" data-slot="collapsible-trigger" className={thinkingTriggerClass}>
+				<button
+					type="button"
+					data-slot="collapsible-trigger"
+					className={thinkingTriggerClass}
+				>
 					{isRunning && (
 						<Loader2
 							className="size-3.5 shrink-0 motion-safe:animate-spin"
@@ -697,7 +740,11 @@ function ThinkingGroupView({ blocks }: { blocks: ThinkingBlock[] }) {
 	return (
 		<Collapsible>
 			<CollapsibleTrigger asChild>
-				<button type="button" data-slot="collapsible-trigger" className={thinkingTriggerClass}>
+				<button
+					type="button"
+					data-slot="collapsible-trigger"
+					className={thinkingTriggerClass}
+				>
 					<TimelineStage stage="thinking" />
 					<span className="shrink-0 tabular-nums">
 						{t('messageBubble.thinkingGroupMeta', {

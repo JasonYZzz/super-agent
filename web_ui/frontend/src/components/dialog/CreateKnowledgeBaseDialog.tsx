@@ -40,11 +40,6 @@ interface Props {
 	onOpenChange: (open: boolean) => void;
 	onCreated?: (knowledgeBaseId: string) => void;
 	onAddCredential?: () => void;
-	/**
-	 * Bumped externally (e.g. after a credential is created) to ask the
-	 * embedding selector to refetch its options.
-	 */
-	credentialRefetchTrigger?: number;
 }
 
 const NO_SKIP = new Set<string>();
@@ -63,11 +58,10 @@ export function CreateKnowledgeBaseDialog({
 	onOpenChange,
 	onCreated,
 	onAddCredential,
-	credentialRefetchTrigger,
 }: Props) {
 	const { t } = useTranslation();
 	const { create } = useKnowledgeBases();
-	const { providers, policy, loading } = useKbEmbeddingModels(credentialRefetchTrigger);
+	const { providers, policy, loading } = useKbEmbeddingModels(open);
 	const { chunkers } = useChunkers();
 
 	const [name, setName] = useState('');

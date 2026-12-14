@@ -1,22 +1,26 @@
 import type { ContentBlock } from '@agentscope-ai/agentscope/message';
 import { BookText, KeyRound, Paperclip, ShieldCheck } from 'lucide-react';
 import { useEffect, useState, type ReactNode, type RefObject } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 
+import { UserPrompt, type EditMessage } from './MessageActions';
 import { credentialValue, runApi, terminal, type Run } from '@/api/runs';
-import { ASBlock } from '@/components/chat/ASMessageBubble';
+import { ActivityBlocks } from '@/components/chat/ASMessageBubble';
 import { RunActivity } from '@/components/chat/RunActivity';
 import { RunDelivery } from '@/components/chat/RunDelivery';
 import { DocumentPreview } from '@/components/dialog/DocumentPreview';
 import { BotAvatar } from '@/components/form/BotAvatar';
 import { Markdown } from '@/components/markdown';
-import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useHarnessCapabilities } from '@/hooks/useHarnessCapabilities';
 import { useTranslation } from '@/i18n/useI18n';
 import { canPreview } from '@/lib/document-preview';
+import { CreateScheduleDialog } from '@/pages/schedule/create-schedule-dialog';
 
 const skillKeys: Record<string, string> = {
+	'project-brief': 'run.skills.projectBrief',
+	'decision-review': 'run.skills.decisionReview',
 	'research-landscape-report': 'run.skills.landscapeReport',
 	'research-landscape-ppt': 'run.skills.landscapePpt',
 };
@@ -28,12 +32,14 @@ const authorizationReply = '同意本次远程处理及可能产生的费用。'
 export function AssistantTurn({
 	run,
 	credentialRef,
+	onEdit,
 	refresh,
 	answered = false,
 	activityBlocks = [],
 	children,
 }: {
 	run: Run;
+	onEdit?: EditMessage;
 	credentialRef: RefObject<HTMLInputElement | null>;
 	refresh: () => void | Promise<unknown>;
 	/** The delivered answer is already on screen as the reply's own closing text. */
@@ -43,6 +49,10 @@ export function AssistantTurn({
 }) {
 	const [error, setError] = useState('');
 	const [busy, setBusy] = useState(false);
+	const { data: capabilities } = useHarnessCapabilities();
+	const [draft, setDraft] = useState<
+		(NonNullable<Run['schedule_draft']> & { agentId: string }) | null
+	>(null);
 	const { t } = useTranslation();
 	const { id, reason, result, state } = run;
 	const { hash } = useLocation();
@@ -89,12 +99,19 @@ export function AssistantTurn({
 	const authorized =
 		!!title &&
 		run.dialogue.some((line) => line.role === 'user' && line.text === authorizationReply);
-	const dialogue = run.dialogue.map((line, index) => {
+	const conversationLines = run.dialogue.filter(
+		(line) =>
+			line.role !== 'assistant' ||
+			!['请在会话中处理当前工具请求', '已达到任务预算，可追加预算以继续本次任务'].includes(
+				line.text,
+			),
+	);
+	const dialogue = conversationLines.map((line, index) => {
 		if (
 			line.role === 'assistant' &&
 			(result ||
 				(title && authorizationPrompt.test(line.text)) ||
-				(!result && index === run.dialogue.length - 1 && line.text === run.detail))
+				(!result && index === conversationLines.length - 1 && line.text === run.detail))
 		)
 			return null;
 		if (authorized && line.role === 'user' && line.text === authorizationReply) return null;
@@ -105,14 +122,10 @@ export function AssistantTurn({
 				</div>
 			);
 		}
-		return (
-			<Bubble key={index} align="end" variant="muted">
-				<BubbleContent className="whitespace-pre-wrap">{line.text}</BubbleContent>
-			</Bubble>
-		);
+		return <UserPrompt key={index} text={line.text} />;
 	});
 	const activityDialogue = result
-		? run.dialogue.map((line, index) => {
+		? conversationLines.map((line, index) => {
 				if (line.role !== 'assistant' || (title && authorizationPrompt.test(line.text)))
 					return null;
 				return (
@@ -123,8 +136,7 @@ export function AssistantTurn({
 			})
 		: null;
 
-	const activityContent = activityBlocks.map((block) => <ASBlock key={block.id} block={block} />);
-	const hasActivity = activityDialogue?.some(Boolean) || activityContent.length > 0;
+	const hasActivity = activityDialogue?.some(Boolean) || activityBlocks.length > 0;
 
 	const actions = (
 		<>
@@ -263,87 +275,114 @@ export function AssistantTurn({
 
 	return (
 		<section className="flex min-w-0 flex-col gap-3 py-2" data-assistant-turn={id} id={id}>
-			<Bubble align="end" variant="muted" className="max-w-[92%] sm:max-w-[80%]">
-				<BubbleContent className="grid gap-2 px-4 py-3">
-					{goal && <p className="whitespace-pre-wrap wrap-anywhere">{goal}</p>}
-					{(shownSkills.length > 0 || run.attachments.length > 0) && (
-						<ul
-							className={`grid gap-1.5 text-xs text-muted-foreground ${goal ? 'border-t pt-2' : ''}`}
-						>
-							{shownSkills.map((name) => (
-								<li key={name}>
+			{run.edit_source && (
+				<Link
+					className="self-center text-xs text-muted-foreground hover:underline"
+					to={`/chat/${run.agent_id}/${run.edit_source.session_id}${run.edit_source.run_id ? '#' + run.edit_source.run_id : ''}`}
+				>
+					{t('messageBubble.viewOriginal')}
+				</Link>
+			)}
+			<UserPrompt
+				text={goal}
+				messageId={run.message_ids[0]}
+				runId={id}
+				onEdit={run.editable ? onEdit : undefined}
+			>
+				{(shownSkills.length > 0 || run.attachments.length > 0) && (
+					<ul
+						className={`grid gap-1.5 text-xs text-muted-foreground ${goal ? 'border-t pt-2' : ''}`}
+					>
+						{shownSkills.map((name) => (
+							<li key={name}>
+								<DocumentPreview
+									name="SKILL.md"
+									title={name}
+									load={(signal) =>
+										run.skill_versions?.[name]
+											? runApi.skillDocument(run.id, name, signal)
+											: Promise.resolve(new Blob([t('skill.noReadme')]))
+									}
+								>
+									<button
+										type="button"
+										className="flex items-center gap-2 text-left hover:underline"
+									>
+										<BookText className="size-3.5 shrink-0" />
+										{skillKeys[name] ? t(skillKeys[name]) : name}
+									</button>
+								</DocumentPreview>
+							</li>
+						))}
+						{run.attachments.map((name, index) => (
+							<li key={index} className="flex min-w-0 items-center gap-2">
+								<Paperclip className="size-3.5 shrink-0" />
+								{canPreview(name) ? (
 									<DocumentPreview
-										name="SKILL.md"
-										title={name}
-										load={(signal) =>
-											run.skill_versions?.[name]
-												? runApi.skillDocument(run.id, name, signal)
-												: Promise.resolve(new Blob([t('skill.noReadme')]))
-										}
+										name={name}
+										load={(signal) => runApi.attachment(run.id, index, signal)}
 									>
 										<button
 											type="button"
-											className="flex items-center gap-2 text-left hover:underline"
+											className="text-left wrap-anywhere hover:underline"
 										>
-											<BookText className="size-3.5 shrink-0" />
-											{skillKeys[name] ? t(skillKeys[name]) : name}
+											{name}
 										</button>
 									</DocumentPreview>
-								</li>
-							))}
-							{run.attachments.map((name, index) => (
-								<li key={index} className="flex min-w-0 items-center gap-2">
-									<Paperclip className="size-3.5 shrink-0" />
-									{canPreview(name) ? (
-										<DocumentPreview
-											name={name}
-											load={(signal) =>
-												runApi.attachment(run.id, index, signal)
-											}
-										>
-											<button
-												type="button"
-												className="text-left wrap-anywhere hover:underline"
-											>
-												{name}
-											</button>
-										</DocumentPreview>
-									) : (
-										name
-									)}
-								</li>
-							))}
-						</ul>
-					)}
-				</BubbleContent>
-			</Bubble>
+								) : (
+									name
+								)}
+							</li>
+						))}
+					</ul>
+				)}
+			</UserPrompt>
 			{dialogue}
 			{run.team && (
 				<section
-					className="grid gap-3 rounded-xl border p-4"
-					aria-label={t('teamReview.mode')}
+					className="grid min-w-0 gap-3 rounded-xl border bg-card p-4 sm:p-5"
+					aria-label={t('teamReview.chip')}
 				>
 					<h3 className="flex items-center gap-2 text-sm font-semibold">
-						<BotAvatar agent={run.agent_id} name={t('teamReview.mode')} />
+						<BotAvatar agent={run.agent_id} name={t('teamReview.chip')} />
 						{t('teamReview.heading', {
 							revision: run.team.revision,
 							count: run.team.count,
 						})}
 					</h3>
+					<div className="flex flex-wrap gap-3 text-sm underline">
+						<Link to="/assistants">{t('desk.assistants')}</Link>
+						{run.source_event && (
+							<Link
+								to={
+									'/sources?thread=' +
+									encodeURIComponent(run.source_event.thread) +
+									'&event=' +
+									run.source_event.id
+								}
+							>
+								{t('desk.sourceTrace', {
+									thread: run.source_event.thread,
+									event: run.source_event.external_id,
+									version: run.source_event.policy_version,
+								})}
+							</Link>
+						)}
+					</div>
 					<DocumentPreview
 						key={run.team.source}
 						name={run.team.filename}
 						load={(signal) => runApi.attachment(run.id, 0, signal, run.team!.revision)}
 					>
-						<button className="justify-self-start text-sm underline">
+						<button className="max-w-full break-all justify-self-start text-left text-sm underline">
 							{t('teamReview.input', { filename: run.team.filename })}
 						</button>
 					</DocumentPreview>
-					<ul className="grid gap-2">
+					<ul className="divide-y border-y">
 						{run.team.members.map((member) => (
 							<li
 								key={member.role}
-								className="flex flex-wrap items-center gap-2 text-sm"
+								className="flex flex-wrap items-center gap-2 py-2.5 text-sm"
 							>
 								<BotAvatar
 									agent={member.agent_id}
@@ -353,17 +392,33 @@ export function AssistantTurn({
 								<span>
 									{t('teamReview.' + member.role, { defaultValue: member.name })}
 								</span>
-								<span className="text-muted-foreground">
+								<span className="ml-auto text-muted-foreground">
 									{t('teamReview.states.' + member.state, {
 										defaultValue: member.state,
-									})}{' '}
-									· {t('teamReview.attempt', { count: member.attempt })}
+									})}
 								</span>
-								{member.tokens !== undefined && (
-									<span className="text-xs text-muted-foreground">
-										{t('teamReview.tokens', { count: member.tokens })}
-									</span>
-								)}
+								<details className="basis-full text-xs text-muted-foreground">
+									<summary className="w-fit cursor-pointer">
+										{t('teamReview.details')}
+									</summary>
+									<div className="mt-1 flex flex-wrap gap-x-3">
+										<span>
+											{t('teamReview.attempt', { count: member.attempt })}
+										</span>
+										{member.tokens !== undefined && (
+											<span>
+												{t('teamReview.tokens', { count: member.tokens })}
+											</span>
+										)}
+										{member.estimated !== undefined && (
+											<span>
+												{t('teamReview.estimated', {
+													count: member.estimated,
+												})}
+											</span>
+										)}
+									</div>
+								</details>
 								{member.state === 'unknown' && (
 									<span className="text-xs">
 										{t('teamReview.held', { count: member.reservation ?? 0 })}
@@ -394,7 +449,7 @@ export function AssistantTurn({
 					{run.draft_available && reason === 'team_approval' && (
 						<div className="flex flex-wrap gap-2">
 							<DocumentPreview
-								name="ticket-review.md"
+								name="review.md"
 								load={(signal) => runApi.draft(run.id, signal)}
 							>
 								<Button variant="outline">{t('teamReview.preview')}</Button>
@@ -415,7 +470,7 @@ export function AssistantTurn({
 					hasActivity ? (
 						<>
 							{activityDialogue}
-							{activityContent}
+							<ActivityBlocks blocks={activityBlocks} />
 						</>
 					) : null
 				}
@@ -423,7 +478,36 @@ export function AssistantTurn({
 			{children}
 			{result && (
 				<div id={`${id}-answer`}>
-					<RunDelivery run={{ ...run, result }} title={title} answered={answered} />
+					<RunDelivery
+						sourceBlocks={activityBlocks}
+						run={{ ...run, result }}
+						title={title}
+						answered={answered}
+					/>
+					{run.schedule_draft && capabilities?.scheduler_running_on_instance && (
+						<Button
+							variant="outline"
+							onClick={() =>
+								setDraft({ ...run.schedule_draft!, agentId: run.agent_id })
+							}
+						>
+							{t('textInput.scheduleDraft')}
+						</Button>
+					)}
+					{draft && (
+						<CreateScheduleDialog
+							open
+							initial={draft}
+							onOpenChange={(open) => {
+								if (!open) setDraft(null);
+							}}
+						/>
+					)}
+					{run.revision_of && (
+						<a className="text-sm underline" href={'#' + run.revision_of}>
+							{t('run.previousDelivery')}
+						</a>
+					)}
 				</div>
 			)}
 		</section>

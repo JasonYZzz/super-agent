@@ -1,20 +1,16 @@
 import {
-	AudioWaveform,
-	BookText,
 	BotMessageSquare,
-	Cable,
-	Calendars,
+	MessagesSquare,
 	Compass,
-	KeyRound,
 	Languages,
-	LibraryBig,
-	UserRound,
-	type LucideIcon,
+	Settings,
+	UsersRound,
 } from 'lucide-react';
 import { useOnborda } from 'onborda';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useContext } from 'react';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 
-import MCPSvg from '@/assets/images/mcp.svg?react';
+import { ConversationSearch } from './ConversationSearch';
 import pocketPelican from '@/assets/images/pocket-pelican.webp';
 import { CHAT_TOUR_NAME } from '@/components/tour/chatTourSteps';
 import {
@@ -22,39 +18,23 @@ import {
 	SidebarContent,
 	SidebarFooter,
 	SidebarGroup,
-	SidebarGroupContent,
-	SidebarGroupLabel,
 	SidebarHeader,
 	SidebarMenu,
 	SidebarMenuButton,
 	SidebarMenuItem,
+	useSidebar,
 } from '@/components/ui/sidebar';
+import { SettingsContext } from '@/context/SettingsContext';
 import i18n from '@/i18n';
 import { useTranslation } from '@/i18n/useI18n';
-import { cn } from '@/lib/utils';
-
-type Domain = 'mcp' | 'skill' | 'knowledge' | 'voice' | 'schedule' | 'channel';
-
-const domainActive: Record<Domain, string> = {
-	mcp: 'text-domain-mcp',
-	skill: 'text-domain-skill',
-	knowledge: 'text-domain-knowledge',
-	voice: 'text-domain-voice',
-	schedule: 'text-domain-schedule',
-	channel: 'text-domain-channel',
-};
-
-interface NavItem {
-	key: string;
-	icon: LucideIcon | typeof MCPSvg;
-	label: string;
-	to: string;
-	isActive: (pathname: string) => boolean;
-	domain?: Domain;
-}
+import { useGroupMode } from '@/pages/groups/data';
+import { resourceMenu } from '@/pages/workbench/navigation';
 
 export function AppSidebar() {
+	const groups = useGroupMode();
+	const { setOpen } = useContext(SettingsContext);
 	const navigate = useNavigate();
+	const { isMobile } = useSidebar();
 	const location = useLocation();
 	const { t } = useTranslation();
 	const { startOnborda } = useOnborda();
@@ -75,114 +55,12 @@ export function AppSidebar() {
 		i18n.changeLanguage(next);
 	};
 
-	const p = location.pathname;
-
-	// Two groups rather than one undifferentiated stack: "work" is where a
-	// user spends the day, "capabilities" is what the agent may use. The
-	// split is what lets a new user read the rail at all.
-	const workItems: NavItem[] = [
-		{
-			key: 'chat',
-			icon: BotMessageSquare,
-			label: t('common.chat'),
-			to: '/chat',
-			isActive: (path) => path === '/chat' || path.startsWith('/chat/'),
-		},
-		{
-			key: 'schedule',
-			icon: Calendars,
-			label: t('common.schedule'),
-			to: '/schedule',
-			isActive: (path) => path === '/schedule',
-			domain: 'schedule',
-		},
-		{
-			key: 'channel',
-			icon: Cable,
-			label: t('common.channel'),
-			to: '/channel',
-			isActive: (path) => path === '/channel',
-			domain: 'channel',
-		},
-	];
-
-	const capabilityItems: NavItem[] = [
-		{
-			key: 'skill',
-			icon: BookText,
-			label: t('common.skill-hub'),
-			to: '/skill',
-			isActive: (path) => path.startsWith('/skill'),
-			domain: 'skill',
-		},
-		{
-			key: 'credential',
-			icon: KeyRound,
-			label: t('common.credential'),
-			to: '/credential',
-			isActive: (path) => path === '/credential',
-		},
-		{
-			key: 'mcp',
-			icon: MCPSvg,
-			label: t('common.mcp-hub'),
-			to: '/mcp',
-			// Stays lit while browsing a hub under /mcp/:hubId.
-			isActive: (path) => path.startsWith('/mcp'),
-			domain: 'mcp',
-		},
-
-		{
-			key: 'knowledge',
-			icon: LibraryBig,
-			label: t('common.knowledge'),
-			to: '/knowledge',
-			isActive: (path) => path === '/knowledge',
-			domain: 'knowledge',
-		},
-		{
-			key: 'voice',
-			icon: AudioWaveform,
-			label: t('common.voiceProfile'),
-			to: '/voice-profile',
-			isActive: (path) => path === '/voice-profile',
-			domain: 'voice',
-		},
-	];
-
-	const renderItem = (item: NavItem) => {
-		const Icon = item.icon;
-		const active = item.isActive(p);
-		return (
-			<SidebarMenuItem key={item.key}>
-				<SidebarMenuButton
-					aria-label={item.label}
-					tooltip={{ children: item.label, hidden: false }}
-					isActive={active}
-					onClick={() => navigate(item.to)}
-					className={cn(
-						'size-11! justify-center rounded-lg px-2 hover:text-sidebar-accent-foreground',
-						// Colour-coded at rest, not only when active: if the hue
-						// appeared on one icon at a time the rail would still
-						// read as ten grey glyphs, and the hue would never
-						// build the "MCP is blue" association it exists for.
-						// The active item is carried by the accent pill behind
-						// it, so it does not need the colour to stand out.
-						item.domain ? domainActive[item.domain] : 'text-rail-foreground',
-					)}
-				>
-					<Icon />
-				</SidebarMenuButton>
-			</SidebarMenuItem>
-		);
-	};
-
 	return (
 		<Sidebar
 			collapsible="none"
-			className="app-rail w-[var(--sidebar-width-icon)]! border-r border-sidebar-border bg-rail! text-rail-foreground"
+			className="app-rail w-[4.25rem]! shrink-0 border-r border-sidebar-border bg-rail! text-rail-foreground"
 		>
-			<SidebarHeader>
+			<SidebarHeader className="items-center">
 				<img
 					src={pocketPelican}
 					alt="Super Agent"
@@ -192,24 +70,95 @@ export function AppSidebar() {
 				/>
 			</SidebarHeader>
 			<SidebarContent>
-				<SidebarGroup>
-					<SidebarGroupLabel className="justify-center px-0 text-[10px] tracking-wide text-muted-foreground">
-						{t('nav.groupWork')}
-					</SidebarGroupLabel>
-					<SidebarGroupContent>
-						<SidebarMenu>{workItems.map(renderItem)}</SidebarMenu>
-					</SidebarGroupContent>
-				</SidebarGroup>
-				<SidebarGroup>
-					<SidebarGroupLabel className="sr-only">
-						{t('nav.groupCapabilities')}
-					</SidebarGroupLabel>
-					<SidebarGroupContent>
-						<SidebarMenu>{capabilityItems.map(renderItem)}</SidebarMenu>
-					</SidebarGroupContent>
-				</SidebarGroup>
+				<nav aria-label={t('desk.navigation')}>
+					<SidebarGroup className="items-center px-1">
+						<SidebarMenu>
+							{(!location.pathname.startsWith('/chat') || isMobile) && (
+								<SidebarMenuItem>
+									<ConversationSearch />
+								</SidebarMenuItem>
+							)}
+							{[
+								{
+									to: '/chat',
+									label: t('common.chat'),
+									icon: BotMessageSquare,
+									active: location.pathname.startsWith('/chat'),
+								},
+								{
+									to: '/assistants',
+									label: t('desk.assistants'),
+									icon: UsersRound,
+									active: [
+										'/assistants',
+										'/overview',
+										'/tasks',
+										'/attention',
+										'/deliveries',
+									].includes(location.pathname),
+								},
+								...(groups !== 'off'
+									? [
+											{
+												to: '/groups',
+												label: t('groups.title'),
+												icon: MessagesSquare,
+												active: location.pathname.startsWith('/groups'),
+											},
+										]
+									: []),
+							].map(({ to, label, icon: Icon, active }) => (
+								<SidebarMenuItem key={to}>
+									<SidebarMenuButton
+										asChild
+										isActive={active}
+										tooltip={label}
+										className="h-auto min-h-11 flex-col justify-center gap-1 px-1 py-2 text-[11px] leading-tight"
+									>
+										<Link
+											to={to}
+											aria-label={label}
+											aria-current={active ? 'location' : undefined}
+										>
+											<Icon />
+											<span className="max-w-full truncate">{label}</span>
+										</Link>
+									</SidebarMenuButton>
+								</SidebarMenuItem>
+							))}
+						</SidebarMenu>
+						<SidebarMenu
+							className="mt-3 items-center border-t pt-3"
+							aria-label={t('nav.groupCapabilities')}
+						>
+							{resourceMenu.map(({ path, label, icon: Icon, color }) => {
+								const active =
+									location.pathname === path ||
+									location.pathname.startsWith(path + '/');
+								return (
+									<SidebarMenuItem key={path}>
+										<SidebarMenuButton
+											asChild
+											isActive={active}
+											tooltip={{ children: t(label), hidden: false }}
+											className="size-11! justify-center rounded-lg"
+										>
+											<Link
+												to={path}
+												aria-label={t(label)}
+												aria-current={active ? 'page' : undefined}
+											>
+												<Icon className={color} />
+											</Link>
+										</SidebarMenuButton>
+									</SidebarMenuItem>
+								);
+							})}
+						</SidebarMenu>
+					</SidebarGroup>
+				</nav>
 			</SidebarContent>
-			<SidebarFooter>
+			<SidebarFooter className="items-center">
 				<SidebarMenu>
 					<SidebarMenuItem>
 						<SidebarMenuButton
@@ -219,6 +168,11 @@ export function AppSidebar() {
 									: t('common.switchToZh'),
 								hidden: false,
 							}}
+							aria-label={t(
+								i18n.language.startsWith('zh')
+									? 'common.switchToEn'
+									: 'common.switchToZh',
+							)}
 							onClick={handleToggleLanguage}
 							className="size-11! justify-center rounded-lg text-rail-foreground hover:text-sidebar-accent-foreground"
 						>
@@ -228,6 +182,7 @@ export function AppSidebar() {
 					<SidebarMenuItem>
 						<SidebarMenuButton
 							tooltip={{ children: t('tour.trigger'), hidden: false }}
+							aria-label={t('tour.trigger')}
 							onClick={handleStartTour}
 							className="size-11! justify-center rounded-lg text-rail-foreground hover:text-sidebar-accent-foreground"
 						>
@@ -237,11 +192,11 @@ export function AppSidebar() {
 					<SidebarMenuItem>
 						<SidebarMenuButton
 							tooltip={{ children: t('common.settings'), hidden: false }}
-							isActive={location.pathname === '/setup'}
-							onClick={() => navigate('/setup')}
+							aria-label={t('common.settings')}
+							onClick={() => setOpen(true)}
 							className="size-11! justify-center rounded-lg text-rail-foreground hover:text-sidebar-accent-foreground"
 						>
-							<UserRound />
+							<Settings />
 						</SidebarMenuButton>
 					</SidebarMenuItem>
 				</SidebarMenu>

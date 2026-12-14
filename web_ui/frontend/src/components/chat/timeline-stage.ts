@@ -6,14 +6,7 @@
  * Refresh, which the lint rule `react-refresh/only-export-components` flags.
  */
 
-export type TimelineStageKind =
-	| 'thinking'
-	| 'read'
-	| 'grep'
-	| 'edit'
-	| 'done'
-	| 'system'
-	| 'tool';
+export type TimelineStageKind = 'thinking' | 'read' | 'grep' | 'edit' | 'done' | 'system' | 'tool';
 
 /**
  * Text-safe colour per stage. The pastel in `--timeline-*` is a fill for

@@ -1,16 +1,19 @@
+import type { ContentBlock } from '@agentscope-ai/agentscope/message';
 import {
 	Archive,
 	ChevronRight,
 	Download,
 	Ellipsis,
 	FileText,
+	Presentation,
 	LoaderCircle,
 	TriangleAlert,
 } from 'lucide-react';
 import { useState } from 'react';
 
+import { AnswerSources } from './AnswerSources';
 import { runApi, runLabel, type Run } from '@/api/runs';
-import { CopyButton } from '@/components/chat/ASMessageBubble';
+import { CopyButton } from '@/components/chat/MessageActions';
 import { DocumentPreview } from '@/components/dialog/DocumentPreview';
 import { Markdown } from '@/components/markdown';
 import { Button } from '@/components/ui/button';
@@ -25,7 +28,11 @@ import { canPreview } from '@/lib/document-preview';
 
 const formats: Record<string, string> = {
 	html: 'HTML',
+	doc: 'Word',
 	docx: 'Word',
+	xls: 'Excel',
+	xlsx: 'Excel',
+	ppt: 'PowerPoint',
 	md: 'Markdown',
 	json: 'JSON',
 	pptx: 'PowerPoint',
@@ -41,11 +48,13 @@ export function RunDelivery({
 	run,
 	title,
 	answered = false,
+	sourceBlocks = [],
 }: {
 	run: Run & { result: NonNullable<Run['result']> };
 	title: string;
 	/** The conclusion is the reply's own closing text and is already shown in the conversation. */
 	answered?: boolean;
+	sourceBlocks?: ContentBlock[];
 }) {
 	const { t } = useTranslation();
 	const { result } = run;
@@ -83,7 +92,10 @@ export function RunDelivery({
 			<div className="w-full min-w-0 wrap-anywhere">
 				<Markdown mode="static">{result.conclusion}</Markdown>
 			</div>
-			<CopyButton text={result.conclusion} />
+			<div className="flex items-center">
+				<CopyButton text={result.conclusion} />
+				<AnswerSources text={result.conclusion} blocks={sourceBlocks} run={run} />
+			</div>
 		</div>
 	);
 	const evidence = hasEvidence && (
@@ -201,6 +213,8 @@ export function RunDelivery({
 				<ul className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80 bg-card">
 					{[primary, ...files.filter((path) => path !== primary)].map((path) => {
 						const name = path.split('/').at(-1) || path;
+						const FileIcon =
+							fileFormat(path) === 'PowerPoint' ? Presentation : FileText;
 						const previewable = canPreview(path);
 						const action = t(
 							previewable ? 'documents.previewName' : 'run.delivery.downloadFile',
@@ -215,12 +229,19 @@ export function RunDelivery({
 								disabled={!previewable && downloading !== null}
 								onClick={previewable ? undefined : () => void download(path)}
 							>
-								<FileText
-									aria-hidden="true"
-									className="size-4 shrink-0 text-muted-foreground"
-								/>
-								<span className="min-w-0 flex-1 wrap-anywhere font-medium">
-									{name}
+								<span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted">
+									<FileIcon
+										aria-hidden="true"
+										className="size-5 text-muted-foreground"
+									/>
+								</span>
+								<span className="grid min-w-0 flex-1 gap-0.5">
+									<span className="truncate font-medium" title={name}>
+										{name}
+									</span>
+									<span className="text-xs text-muted-foreground">
+										{fileFormat(path)}
+									</span>
 								</span>
 								{!previewable && (
 									<Download

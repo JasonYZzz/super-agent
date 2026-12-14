@@ -38,9 +38,25 @@ interface Props {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	onCreated?: () => void;
+	initial?: {
+		agentId: string;
+		goal: string;
+		frequency?: 'daily' | 'weekly';
+		time?: string;
+		weekday?: number | null;
+	};
 }
 
 type FreqType = 'once' | 'daily' | 'weekly' | 'monthly';
+
+function nextDate(time: string, weekday?: number | null) {
+	const date = new Date();
+	const [h, m] = time.split(':').map(Number);
+	date.setHours(h, m, 0, 0);
+	if (date.getTime() <= Date.now()) date.setDate(date.getDate() + 1);
+	if (weekday) date.setDate(date.getDate() + ((weekday - date.getDay() + 7) % 7));
+	return date;
+}
 
 function getDefaultForm() {
 	const now = new Date();
@@ -114,7 +130,7 @@ function DatePickerButton({
 	);
 }
 
-export function CreateScheduleDialog({ open, onOpenChange, onCreated }: Props) {
+export function CreateScheduleDialog({ open, onOpenChange, onCreated, initial }: Props) {
 	const { t } = useTranslation();
 	const { create } = useSchedules();
 	const { agents } = useAgents();
@@ -124,10 +140,27 @@ export function CreateScheduleDialog({ open, onOpenChange, onCreated }: Props) {
 
 	React.useEffect(() => {
 		if (open) {
-			setForm(getDefaultForm());
+			setForm({
+				...getDefaultForm(),
+				...(initial?.frequency &&
+					initial.time && {
+						freq: initial.frequency,
+						time: initial.time,
+						date: nextDate(
+							initial.time,
+							initial.frequency === 'weekly' ? initial.weekday : null,
+						),
+					}),
+				...(initial && {
+					agentId: initial.agentId,
+					name: initial.goal.slice(0, 60),
+					description: initial.goal,
+					permissionMode: 'default' as PermissionMode,
+				}),
+			});
 			setError('');
 		}
-	}, [open]);
+	}, [open, initial]);
 
 	React.useEffect(() => {
 		if (agents.length > 0 && !form.agentId) {

@@ -80,11 +80,11 @@ async function streamRequest(path: string, options: RequestOptions = {}): Promis
 
 	let res: Response;
 	try {
-		const isFormData = body instanceof FormData;
+		const binary = body instanceof FormData || body instanceof Blob;
 		res = await fetch(url.toString(), {
 			method,
-			headers: buildHeaders(body !== undefined && !isFormData, userId),
-			body: isFormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
+			headers: buildHeaders(body !== undefined && !binary, userId),
+			body: binary ? body : body !== undefined ? JSON.stringify(body) : undefined,
 			signal: combined,
 		});
 	} catch (e) {

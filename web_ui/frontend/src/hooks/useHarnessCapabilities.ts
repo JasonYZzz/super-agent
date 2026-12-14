@@ -4,8 +4,17 @@ import { client, getBaseUrl, getUserId } from '@/api/client';
 import type { PermissionMode } from '@/api/types';
 
 interface HarnessCapabilities {
+	projects?: boolean;
+	local_projects?: boolean;
+	group_protocol?: number;
+	plugins?: string[];
 	assistant_chat?: boolean;
-	team_runs?: boolean;
+	conversation_outputs?: boolean;
+	message_edits?: boolean;
+	role_delegation?: boolean;
+	workbench?: boolean;
+	assistant_workspace?: boolean;
+	workbench_tasks?: boolean;
 	bot_avatars?: boolean;
 	core_runs?: boolean;
 	managed_report?: boolean;

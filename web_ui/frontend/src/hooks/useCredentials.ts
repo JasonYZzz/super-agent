@@ -6,6 +6,7 @@ import type { CredentialView, CreateCredentialRequest, UpdateCredentialRequest }
 import { AVAILABLE_ASR_MODELS_KEY } from './useAvailableASRModels';
 import { AVAILABLE_MODELS_KEY } from './useAvailableModels';
 import { AVAILABLE_REALTIME_MODELS_KEY } from './useAvailableRealtimeModels';
+import { KB_EMBEDDING_MODELS_KEY } from './useKbEmbeddingModels';
 
 /**
  * Manages API key credentials with CRUD operations.
@@ -39,6 +40,7 @@ export function useCredentials() {
 	const refresh = useCallback(async () => {
 		await refetch();
 		await Promise.all([
+			queryClient.invalidateQueries({ queryKey: KB_EMBEDDING_MODELS_KEY }),
 			queryClient.invalidateQueries({ queryKey: AVAILABLE_ASR_MODELS_KEY }),
 			queryClient.invalidateQueries({ queryKey: AVAILABLE_MODELS_KEY }),
 			queryClient.invalidateQueries({ queryKey: AVAILABLE_REALTIME_MODELS_KEY }),

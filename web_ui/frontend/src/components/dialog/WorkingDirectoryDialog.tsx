@@ -38,6 +38,7 @@ import { useTranslation } from '@/i18n/useI18n';
 import { formatApiErrorForAlert } from '@/lib/api-error';
 
 interface WorkingDirectoryDialogProps {
+	triggerLabel?: string;
 	agentId: string | null;
 	sessionId: string | null;
 	/**
@@ -89,6 +90,7 @@ function basename(path: string): string {
  * @returns The trigger button plus its dialog.
  */
 export function WorkingDirectoryDialog({
+	triggerLabel,
 	agentId,
 	sessionId,
 	value,
@@ -186,7 +188,7 @@ export function WorkingDirectoryDialog({
 		}
 	};
 
-	const label = value ? basename(value) : t('workdir.root');
+	const label = triggerLabel ?? (value ? basename(value) : t('workdir.root'));
 
 	return (
 		<Dialog open={open} onOpenChange={setOpen}>
@@ -216,6 +218,7 @@ export function WorkingDirectoryDialog({
 					<form
 						onSubmit={(e) => {
 							e.preventDefault();
+							e.stopPropagation();
 							void load(path);
 						}}
 					>

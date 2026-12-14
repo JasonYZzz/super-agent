@@ -9,10 +9,15 @@ import {
 	runApi,
 	terminal,
 	type Run,
+	type PptChoice,
 } from '@/api/runs';
+import { useDocumentDrawer } from '@/hooks/useDocumentDrawer';
+import { useHarnessCapabilities } from '@/hooks/useHarnessCapabilities';
 
 export function useAssistantTurns(agent: string | null, session: string | null, enabled: boolean) {
 	const cache = useQueryClient();
+	const drawer = useDocumentDrawer();
+	const { data: capabilities } = useHarnessCapabilities();
 	const queryKey = ['assistant-turns', ...assistantScope(), session];
 	const q = useQuery({
 		queryKey,
@@ -39,7 +44,7 @@ export function useAssistantTurns(agent: string | null, session: string | null, 
 		blocks: ContentBlock[],
 		draftFiles: WeakMap<ContentBlock, File>,
 		modelTypes: string[],
-		teamReview = false,
+		pptTemplate?: PptChoice,
 	) {
 		if (!session || !agent) throw new Error('缺少会话');
 		if (
@@ -50,6 +55,9 @@ export function useAssistantTurns(agent: string | null, session: string | null, 
 			toast.error('请通过本条报告回复中的密钥框提交凭据。');
 			throw new Error('需要通过密钥框提交');
 		}
+		const preview = capabilities?.conversation_outputs
+			? (drawer?.visibleOutput ?? undefined)
+			: undefined;
 		const textParts: string[] = [];
 		const attachments: { asset: string; filename: string; model_media_type?: string }[] = [];
 		for (const block of blocks) {
@@ -77,10 +85,7 @@ export function useAssistantTurns(agent: string | null, session: string | null, 
 		const text = textParts.join('\n');
 		const key = JSON.stringify(['assistant-pending', ...assistantScope(), session]);
 		const tools = assistantClientTools(agent, session);
-		const profile = teamReview && !active ? 'ticket-review-v1' : undefined;
-		const serialized = JSON.stringify(
-			profile ? [text, attachments, tools, profile] : [text, attachments, tools],
-		);
+		const serialized = JSON.stringify([text, attachments, tools, pptTemplate, preview]);
 		const previous = JSON.parse(sessionStorage.getItem(key) ?? 'null') as {
 			serialized: string;
 			request_id: string;
@@ -94,7 +99,9 @@ export function useAssistantTurns(agent: string | null, session: string | null, 
 		try {
 			const row = await runApi.message({
 				...tools,
-				team_profile: profile,
+				ppt_template: pptTemplate,
+				preview_ref: preview,
+				agent_id: agent,
 				session_id: session,
 				text,
 				attachments,
@@ -120,6 +127,6 @@ export function useAssistantTurns(agent: string | null, session: string | null, 
 		send,
 		refresh: q.refetch,
 		pending: q.isPending,
-		error: q.isRefetchError,
+		error: q.isError,
 	};
 }

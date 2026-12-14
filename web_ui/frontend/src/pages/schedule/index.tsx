@@ -3,6 +3,7 @@ import { Calendar, List, Plus } from 'lucide-react';
 import * as React from 'react';
 
 import type { ScheduleEvent } from './event';
+import { BotLinks } from '../groups/Extensions';
 import type { ScheduleRecord } from '@/api';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
@@ -84,6 +85,9 @@ export function SchedulePage() {
 	return (
 		<div className="flex size-full">
 			<main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+				<div className="max-h-[42%] overflow-y-auto px-5">
+					<BotLinks plans />
+				</div>
 				<div className="flex flex-col justify-between gap-4 px-5 py-5 sm:flex-row sm:items-start sm:px-6">
 					<div>
 						<div className="text-[26px] font-normal tracking-[-0.0125em]">

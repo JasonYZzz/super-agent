@@ -8,24 +8,23 @@ import {
 	type TextBlock,
 	type ToolCallBlock,
 } from '@agentscope-ai/agentscope/message';
+import { useQueryClient } from '@tanstack/react-query';
 import {
 	ArrowDownIcon,
-	ChevronDown,
 	CodeXml,
 	FileText,
 	FolderTree,
-	Blocks,
-	Calendars,
 	GitBranch,
-	LibraryBig,
+	Presentation,
+	X,
 	TriangleAlert,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 
+import { UserPrompt, type EditMessage } from './MessageActions';
 import type { GitStatus } from '@/api';
 import type { ChatQueueItem } from '@/api/chat';
-import { credentialValue, terminal, type Run } from '@/api/runs';
+import { credentialValue, terminal, type PptChoice, type Run } from '@/api/runs';
 import pocketPelican from '@/assets/images/pocket-pelican.webp';
 import { ASMessageBubble, SteeringMessageBubble } from '@/components/chat/ASMessageBubble.tsx';
 import { AssistantTurn } from '@/components/chat/AssistantTurn';
@@ -39,14 +38,9 @@ import { TextInput } from '@/components/chat/TextInput.tsx';
 import { DiffStats } from '@/components/chat/tool-renderers/_shared';
 import { WorkingDirectoryDialog } from '@/components/dialog/WorkingDirectoryDialog';
 import { WorkspaceReportsDialog } from '@/components/dialog/WorkspaceReportsDialog';
+import { OutputRow } from '@/components/projects/ProjectPanel';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert.tsx';
 import { Button } from '@/components/ui/button';
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Marker, MarkerContent } from '@/components/ui/marker';
 import {
 	MessageScroller,
@@ -60,15 +54,23 @@ import { Spinner } from '@/components/ui/spinner';
 import type { ComposerResources } from '@/hooks/useComposerReferences';
 import { useHarnessCapabilities } from '@/hooks/useHarnessCapabilities';
 import type { ReplyPhase } from '@/hooks/useMessages';
+import { useOutputs, useProjects, receiptPaths } from '@/hooks/useProjects';
 import { useTranslation } from '@/i18n/useI18n';
 import type { RealtimeASRConfig } from '@/lib/browserRealtimeASRTransport';
 import type { RealtimeConnectionState } from '@/lib/browserWebRTCTransport';
 import {
+	COMPOSER_AS_MESSAGE,
 	getClientExternalToolRegistration,
 	type ClientExternalToolResult,
 } from '@/lib/client-external-tools';
 import { getPendingHitlCalls } from '@/lib/pendingToolCalls';
 import { cn } from '@/lib/utils';
+import {
+	emptySelection,
+	launcherChoice,
+	samplePages,
+} from '@/plugins/ppt-master/launcherSelection';
+import { StarterGallery } from '@/plugins/ppt-master/StarterGallery';
 
 /** How long a load may run before it is worth showing a spinner. */
 const SPINNER_DELAY_MS = 150;
@@ -129,10 +131,14 @@ function markerStamp(at: Date, previous: Date, language: string): string {
 }
 
 interface ChatContentProps {
+	onEdit?: EditMessage;
+	onPptSend?: (blocks: ContentBlock[], choice: PptChoice) => Promise<void>;
+	teamMode: boolean;
 	modelControl: React.ReactNode;
 	permissionControl: React.ReactNode;
 	workspaceMode: 'chat' | 'workspace';
 	assistantTurns: Run[];
+	assistantTurnsEnabled?: boolean;
 	onTurnsChanged: () => void;
 	turnsDisconnected: boolean;
 	msgs: Msg[];
@@ -220,8 +226,11 @@ interface ChatContentProps {
 
 const ChatContentComponent: React.FC<ChatContentProps> = ({
 	workspaceMode,
+	onEdit,
 	msgs,
 	assistantTurns,
+	assistantTurnsEnabled,
+	onPptSend,
 	onTurnsChanged,
 	turnsDisconnected,
 	loading = false,
@@ -262,13 +271,50 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 	git,
 	onRefreshGit,
 	workspaceResources,
+	teamMode,
 	modelControl,
 	permissionControl,
 }) => {
 	const { t, i18n } = useTranslation();
-	const navigate = useNavigate();
+	const currentRun = assistantTurnsEnabled
+		? assistantTurns?.find((r) => !terminal(r.state))
+		: undefined;
 	const credentialRef = useRef<HTMLInputElement>(null);
 	const { data: capabilities } = useHarnessCapabilities();
+	const { current: project, query: projectQuery } = useProjects(sessionId);
+	const receipts = useMemo(() => receiptPaths(msgs), [msgs]);
+	const outputs = useOutputs(agentId, sessionId, false, receipts.size > 0);
+	const queryCache = useQueryClient();
+	const { refetch: refreshProjects } = projectQuery;
+	const receiptKey = Array.from(receipts.keys()).join('|');
+	const runVersion = assistantTurns[0]?.state;
+	useEffect(() => {
+		if (!capabilities?.projects || !sessionId || phase !== 'idle') return;
+		void queryCache.invalidateQueries({ queryKey: ['project-outputs'] });
+		void queryCache.invalidateQueries({ queryKey: ['project-content'] });
+		void refreshProjects();
+	}, [
+		capabilities?.projects,
+		sessionId,
+		phase,
+		receiptKey,
+		queryCache,
+		refreshProjects,
+		runVersion,
+	]);
+	function attachments(ids: string[]) {
+		return outputs.data?.files
+			.filter((f) => !f.run_id && ids.includes(receipts.get(f.path) ?? ''))
+			.map((f) => (
+				<OutputRow
+					key={f.path}
+					file={f}
+					versions={outputs.data?.files.filter(
+						(v) => v.document_id && v.document_id === f.document_id,
+					)}
+				/>
+			));
+	}
 	const { deferredItems, steeringMessages } = useMemo(() => {
 		const deferred: ChatQueueItem[] = [];
 		const steering: Array<{ id: string; content: ContentBlock[] }> = [];
@@ -294,6 +340,21 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 	const isEmpty =
 		!loading && !assistantTurns.length && msgs.length === 0 && steeringMessages.length === 0;
 
+	const [pptMode, setPptMode] = useState(false);
+	const [pptSelection, setPptSelection] = useState(emptySelection);
+	const pptActive = pptMode && isEmpty && !!onPptSend;
+	const pptGallerySearch = useRef<HTMLInputElement>(null);
+	const currentTemplate = pptSelection.template ?? pptSelection.visual;
+	const coverPath = currentTemplate && samplePages(currentTemplate)[0];
+	const templateLabel = currentTemplate
+		? i18n.language.startsWith('zh')
+			? currentTemplate.label
+			: currentTemplate.label_en || currentTemplate.id
+		: t(pptSelection.free ? 'pptLauncher.free' : 'pptLauncher.unselected');
+	const exitPpt = () => {
+		setPptMode(false);
+		setPptSelection(emptySelection);
+	};
 	const timeline = useMemo(() => {
 		const owned = new Set(assistantTurns.flatMap((r) => r.message_ids));
 		const native = msgs
@@ -361,6 +422,11 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 			));
 
 	const handleSend = async (content: ContentBlock[]) => {
+		if (pptActive && onPptSend) {
+			await onPptSend(content, launcherChoice(pptSelection));
+			exitPpt();
+			return;
+		}
 		const pending = pendingExternalTool;
 		if (!pending || !acceptsInput) {
 			await onSend(content);
@@ -368,6 +434,11 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 		}
 
 		const result = pendingExternalToolRegistration?.composerResult?.(content, pending.toolCall);
+		// No card is listening by the time of this send: the text is a message after all.
+		if (result === COMPOSER_AS_MESSAGE) {
+			await onSend(content);
+			return;
+		}
 		if (result === null || result === undefined) return;
 		await onClientExternalToolResult(pending.toolCall, result, pending.replyId);
 	};
@@ -393,6 +464,7 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 	// down to the message list shrinks to its content instead of filling.
 	return (
 		<div
+			data-ppt-library-scroll={pptActive || undefined}
 			className={cn(
 				'flex flex-col h-full w-full items-center gap-6 px-4 pb-5 sm:px-6 sm:pb-6',
 				isEmpty && 'overflow-y-auto justify-center-safe gap-4 py-6 sm:gap-5',
@@ -424,7 +496,9 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 						height={48}
 						className="size-10 rounded-[14px] sm:size-12"
 					/>
-					<h1 className="chat-greeting">{t('chat.greeting')}</h1>
+					<h1 className="chat-greeting">
+						{teamMode ? t('teamReview.chip') : t('chat.greeting')}
+					</h1>
 				</div>
 			) : (
 				<MessageScrollerProvider autoScroll={true} defaultScrollPosition={'end'}>
@@ -453,7 +527,12 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 											const from = closingStart(m.content);
 											return m.content.filter(
 												(b, i) =>
-													(b.type === 'thinking' && finished) ||
+													(b.type === 'thinking' &&
+														(finished || terminal(run.state))) ||
+													(terminal(run.state) &&
+														(b.type === 'tool_call' ||
+															b.type === 'tool_result') &&
+														!protocolTools.includes(b.name)) ||
 													(b.type === 'text' &&
 														Boolean(b.text.trim()) &&
 														!(keepText && (!finished || i >= from))),
@@ -462,6 +541,7 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 										return (
 											<MessageScrollerItem key={run.id} messageId={run.id}>
 												<AssistantTurn
+													onEdit={onEdit}
 													credentialRef={credentialRef}
 													run={run}
 													refresh={onTurnsChanged}
@@ -481,12 +561,14 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 															(b, i) =>
 																b.type === 'data' ||
 																(b.type === 'thinking' &&
-																	!finished) ||
+																	!finished &&
+																	!terminal(run.state)) ||
 																(b.type === 'text' &&
 																	keepText &&
 																	(!finished || i >= from)) ||
-																((b.type === 'tool_call' ||
-																	b.type === 'tool_result') &&
+																(!terminal(run.state) &&
+																	(b.type === 'tool_call' ||
+																		b.type === 'tool_result') &&
 																	!protocolTools.includes(
 																		b.name,
 																	)),
@@ -494,15 +576,13 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 														return content.length ? (
 															answered &&
 															position === replies.length - 1 ? (
-																<div
-																	key={m.id}
-																	id={`${run.id}-answer`}
-																	className="border-t pt-3"
-																>
-																	<p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-																		{t('run.answerLabel')}
-																	</p>
+																<div key={m.id} className="min-w-0">
 																	<ASMessageBubble
+																		hideUsage
+																		sourceRun={run}
+																		sourceBlocks={
+																			activityBlocks
+																		}
 																		message={{ ...m, content }}
 																		onUserConfirm={
 																			onUserConfirm
@@ -519,6 +599,7 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 														) : null;
 													})}
 												</AssistantTurn>
+												{attachments(run.message_ids)}
 											</MessageScrollerItem>
 										);
 									}
@@ -544,10 +625,23 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 													</MarkerContent>
 												</Marker>
 											)}
-											<ASMessageBubble
-												message={message}
-												onUserConfirm={onUserConfirm}
-											/>
+											{message.role === 'user' &&
+											message.content.every((b) => b.type === 'text') ? (
+												<UserPrompt
+													messageId={message.id}
+													text={message.content
+														.map((b) => b.text)
+														.join('\n\n')}
+													onEdit={onEdit}
+												/>
+											) : (
+												<ASMessageBubble
+													foldCompleted
+													message={message}
+													onUserConfirm={onUserConfirm}
+												/>
+											)}
+											{attachments([message.id])}
 										</MessageScrollerItem>
 									);
 								})}
@@ -646,6 +740,15 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 								<PendingExternalToolComponent
 									key={`${pendingExternalTool.replyId}:${pendingExternalTool.toolCall.id}`}
 									toolCall={pendingExternalTool.toolCall}
+									session={
+										agentId && sessionId
+											? {
+													agentId,
+													sessionId,
+													replyId: pendingExternalTool.replyId,
+												}
+											: undefined
+									}
 									onSubmit={(result) =>
 										onClientExternalToolResult(
 											pendingExternalTool.toolCall,
@@ -698,6 +801,37 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 
 				    */}
 					<TextInput
+						run={acceptsInput ? undefined : currentRun}
+						placeholder={pptActive ? t('pptLauncher.topic') : undefined}
+						topicAccessory={
+							pptActive && (
+								<button
+									type="button"
+									className="ppt-topic-template"
+									aria-label={t('pptLauncher.chooseTemplate', {
+										name: templateLabel,
+									})}
+									title={templateLabel}
+									onClick={() => pptGallerySearch.current?.focus()}
+								>
+									{coverPath && <img alt="" src={coverPath} />}
+									<span>{templateLabel}</span>
+								</button>
+							)
+						}
+						modeControl={
+							pptActive && (
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									onClick={exitPpt}
+									aria-label={t('pptLauncher.exit')}
+								>
+									<Presentation /> PPT <X />
+								</Button>
+							)
+						}
 						modelControl={modelControl}
 						permissionControl={permissionControl}
 						key={JSON.stringify([agentId, sessionId])}
@@ -744,13 +878,15 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 							return (
 								<div className="flex w-full flex-wrap items-center justify-between px-2 py-1 text-sm text-muted-foreground">
 									<div className="flex min-w-0 items-center gap-1.5">
-										<WorkingDirectoryDialog
-											disabled={capabilities === undefined}
-											agentId={agentId}
-											sessionId={sessionId}
-											value={cwd}
-											onChange={onCwdChange}
-										/>
+										{!project && (
+											<WorkingDirectoryDialog
+												disabled={capabilities === undefined}
+												agentId={agentId}
+												sessionId={sessionId}
+												value={cwd}
+												onChange={onCwdChange}
+											/>
+										)}
 										{capabilities?.workspace_exports && (
 											<WorkspaceReportsDialog
 												key={sessionId}
@@ -811,8 +947,28 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 					/>
 				</div>
 			)}
-			{isEmpty && !loading && (
+			{pptActive && (
+				<StarterGallery
+					searchRef={pptGallerySearch}
+					selected={pptSelection}
+					onSelect={setPptSelection}
+				/>
+			)}
+			{isEmpty && !teamMode && !pptActive && (
 				<div className="flex w-full shrink-0 flex-wrap items-center justify-center gap-x-2 gap-y-2">
+					{onPptSend && (
+						<button
+							type="button"
+							className="chat-shortcut"
+							onClick={() => {
+								setPptMode(true);
+								document.getElementById('chat-message-input')?.focus();
+							}}
+						>
+							<Presentation aria-hidden="true" />
+							PPT
+						</button>
+					)}
 					{[
 						{ icon: CodeXml, label: t('chat.startApi'), task: t('chat.exampleTask1') },
 						{
@@ -838,32 +994,6 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 							{label}
 						</button>
 					))}
-					<DropdownMenu>
-						<DropdownMenuTrigger asChild>
-							<button type="button" className="chat-shortcut border-transparent!">
-								{t('chat.workspaceTools')} <ChevronDown aria-hidden="true" />
-							</button>
-						</DropdownMenuTrigger>
-						<DropdownMenuContent align="end">
-							{[
-								{ icon: Blocks, to: '/mcp', label: t('chat.capabilityMcp') },
-								{
-									icon: LibraryBig,
-									to: '/knowledge',
-									label: t('chat.capabilityKnowledge'),
-								},
-								{
-									icon: Calendars,
-									to: '/schedule',
-									label: t('chat.capabilitySchedule'),
-								},
-							].map(({ icon: Icon, to, label }) => (
-								<DropdownMenuItem key={to} onSelect={() => navigate(to)}>
-									<Icon aria-hidden="true" /> {label}
-								</DropdownMenuItem>
-							))}
-						</DropdownMenuContent>
-					</DropdownMenu>
 				</div>
 			)}
 		</div>

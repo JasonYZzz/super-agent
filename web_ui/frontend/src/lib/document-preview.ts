@@ -1,5 +1,8 @@
 import DOMPurify from 'dompurify';
 
+export const officeExtensions = ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'];
+export const isOffice = (name: string) => officeExtensions.includes(extension(name));
+const MAX_OFFICE = 50 * 1024 * 1024;
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_TEXT = 2 * 1024 * 1024;
 const imageTypes: Record<string, string> = {
@@ -30,11 +33,13 @@ function extension(name: string) {
 
 export function canPreview(name: string) {
 	const ext = extension(name);
-	return textTypes.has(ext) || Object.hasOwn(imageTypes, ext) || ext === 'pdf' || ext === 'docx';
+	return textTypes.has(ext) || Object.hasOwn(imageTypes, ext) || ext === 'pdf' || isOffice(name);
 }
 
 export type PreviewSource = (signal: AbortSignal) => Promise<Response | Blob>;
-export type Preview = { kind: 'text' | 'markdown' | 'html' | 'image' | 'pdf'; value: string };
+export type Preview =
+	| { kind: 'office'; value: Blob; format: string }
+	| { kind: 'text' | 'markdown' | 'html' | 'image' | 'pdf'; value: string };
 export class PreviewTooLarge extends Error {}
 
 async function readBlob(source: Blob | Response, limit: number) {
@@ -61,7 +66,7 @@ async function readBlob(source: Blob | Response, limit: number) {
 	return new Blob(parts);
 }
 
-async function wordText(file: Blob) {
+export async function wordText(file: Blob) {
 	const { Unzip, UnzipInflate } = await import('fflate');
 	const parts: Uint8Array<ArrayBuffer>[] = [];
 	let size = 0;
@@ -93,12 +98,13 @@ async function wordText(file: Blob) {
 
 export async function readPreview(name: string, source: Blob | Response): Promise<Preview> {
 	const ext = extension(name);
+	if (isOffice(name))
+		return { kind: 'office', format: ext, value: await readBlob(source, MAX_OFFICE) };
 	const file = await readBlob(source, textTypes.has(ext) ? MAX_TEXT : MAX_BYTES);
 	if (ext === 'pdf' || Object.hasOwn(imageTypes, ext)) {
 		const blob = file.slice(0, file.size, ext === 'pdf' ? 'application/pdf' : imageTypes[ext]);
 		return { kind: ext === 'pdf' ? 'pdf' : 'image', value: URL.createObjectURL(blob) };
 	}
-	if (ext === 'docx') return { kind: 'text', value: await wordText(file) };
 	const text = await file.text();
 	if (ext === 'html' || ext === 'htm') {
 		const body = DOMPurify.sanitize(text, {

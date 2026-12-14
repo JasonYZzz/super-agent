@@ -76,9 +76,12 @@ interface ProcessedFile {
 }
 
 interface TextInputProps {
+	modeControl?: React.ReactNode;
+	topicAccessory?: React.ReactNode;
 	modelControl?: React.ReactNode;
 	permissionControl?: React.ReactNode;
 	redirectCredential?: (value: string) => boolean;
+	run?: import('@/api/runs').Run;
 	onSend: (blocks: ContentBlock[]) => Promise<void> | void;
 	placeholder?: string;
 	autoComplete?: (input: string) => string | null;
@@ -172,6 +175,7 @@ const MAX_HEIGHT_PX = LINE_HEIGHT_PX * 6 + TEXTAREA_PADDING_Y_PX * 2;
 export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 	(
 		{
+			run,
 			onSend,
 			redirectCredential,
 			placeholder,
@@ -193,6 +197,8 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 			realtimeASRConfig = null,
 			asrDisabled = false,
 			asrResetKey = '',
+			modeControl,
+			topicAccessory,
 			modelControl,
 			permissionControl,
 			headerSlot,
@@ -334,6 +340,15 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 			hasReadyAttachment ||
 			(!acceptsInput && picker.references.length > 0);
 
+		// Keep a draft addressed to the turn that was visible when editing began.
+		const [target, setTarget] = useState<string | null | undefined>();
+		const hasDraft = hasContent || files.length > 0;
+		const current = run?.id ?? null;
+		if (!hasDraft && !submitting && target !== undefined) setTarget(undefined);
+		if (hasDraft && target === undefined) setTarget(current);
+		const stale = hasDraft && target !== undefined && target !== current && !acceptsInput;
+		const received = run?.supplements_received ?? 0;
+		const sent = run?.supplements_sent ?? 0;
 		useImperativeHandle(ref, () => ({
 			focus: () => textareaRef.current?.focus(),
 		}));
@@ -393,6 +408,7 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 
 		const handleSend = async () => {
 			if (
+				stale ||
 				!hasContent ||
 				disabled ||
 				hasProcessing ||
@@ -437,6 +453,7 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 			setFiles([]);
 			try {
 				await onSend(blocks);
+				if (mountedRef.current) setTarget(undefined);
 			} catch {
 				if (!mountedRef.current) return;
 				// The API layer reports the error; restore both the failed turn
@@ -459,7 +476,7 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 			}
 		};
 
-		const replyActive = phase !== 'idle';
+		const replyActive = phase !== 'idle' || !!run;
 		const voiceActive = voiceState === 'active' || voiceState === 'connecting';
 
 		/**
@@ -495,10 +512,14 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 			if (hasContent || replyActive || submitting) {
 				return {
 					icon: submitting ? Loader2 : ArrowUp,
-					tooltip:
-						replyActive && !acceptsInput ? t('textInput.queue') : t('textInput.send'),
+					tooltip: run
+						? t('textInput.supplement')
+						: replyActive && !acceptsInput
+							? t('textInput.queue')
+							: t('textInput.send'),
 					disabled:
 						disabled ||
+						stale ||
 						!hasContent ||
 						hasProcessing ||
 						submitting ||
@@ -564,9 +585,35 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 				<PopoverAnchor asChild>
 					<div className={cn('flex flex-col', className)}>
 						{headerSlot?.(null)}
+						{stale ? (
+							<div
+								role="status"
+								className="mb-1 flex items-center justify-between gap-2 text-sm text-muted-foreground"
+							>
+								{t('textInput.changed')}
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									onClick={() => setTarget(current)}
+								>
+									{t(run ? 'textInput.retarget' : 'textInput.keep')}
+								</Button>
+							</div>
+						) : run && ['running', 'queued'].includes(run.state) ? (
+							<p role="status" className="mb-1 px-2 text-xs text-muted-foreground">
+								{t(
+									received > sent
+										? 'textInput.received'
+										: received
+											? 'textInput.dispatched'
+											: 'textInput.supplementHint',
+								)}
+							</p>
+						) : null}
 						<div
 							id="tour-chat-input"
-							className="flex w-full flex-col rounded-[20px] border border-input/80 bg-card px-2 pt-1 transition-colors focus-within:border-muted-foreground/70 sm:px-3 sm:pt-2"
+							className="flex w-full flex-col rounded-[20px] border border-input/80 bg-card px-2 pt-1 transition-colors sm:px-3 sm:pt-2"
 							data-tour="chat-input"
 							onDragOver={(event) => {
 								if (event.dataTransfer.types.includes('Files'))
@@ -711,97 +758,101 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 							)}
 
 							<div className="relative flex flex-col">
-								<div className="relative w-full">
-									{/* ``block`` — inline-block would sit on the text baseline and
+								<div className="flex items-start">
+									{topicAccessory}
+									<div className="relative min-w-0 flex-1">
+										{/* ``block`` — inline-block would sit on the text baseline and
 							    leave a descender gap that makes the wrapper taller. */}
-									<textarea
-										ref={textareaRef}
-										value={value}
-										onChange={(e) => {
-											if (redirectCredential?.(e.target.value)) {
-												setValue('');
-												picker.close();
-												return;
-											}
-											setValue(e.target.value);
-											if (!(e.nativeEvent as InputEvent).isComposing)
+										<textarea
+											id="chat-message-input"
+											ref={textareaRef}
+											value={value}
+											onChange={(e) => {
+												if (redirectCredential?.(e.target.value)) {
+													setValue('');
+													picker.close();
+													return;
+												}
+												setValue(e.target.value);
+												if (!(e.nativeEvent as InputEvent).isComposing)
+													picker.updateTrigger(
+														e.target.value,
+														e.target.selectionStart,
+														e.target.selectionEnd,
+													);
+											}}
+											onSelect={(e) => {
+												if (!picker.open) return;
+												const input = e.currentTarget;
 												picker.updateTrigger(
-													e.target.value,
-													e.target.selectionStart,
-													e.target.selectionEnd,
+													input.value,
+													input.selectionStart,
+													input.selectionEnd,
 												);
-										}}
-										onSelect={(e) => {
-											if (!picker.open) return;
-											const input = e.currentTarget;
-											picker.updateTrigger(
-												input.value,
-												input.selectionStart,
-												input.selectionEnd,
-											);
-										}}
-										onCompositionEnd={(e) => {
-											const input = e.currentTarget;
-											picker.updateTrigger(
-												input.value,
-												input.selectionStart,
-												input.selectionEnd,
-											);
-										}}
-										aria-autocomplete={resources ? 'list' : undefined}
-										aria-controls={picker.open ? picker.listId : undefined}
-										aria-activedescendant={
-											picker.open && picker.options.length
-												? picker.listId + '-' + picker.index
-												: undefined
-										}
-										onKeyDown={handleKeyDown}
-										onFocus={() => setIsFocused(true)}
-										onBlur={() => setIsFocused(false)}
-										placeholder={defaultPlaceholder}
-										disabled={disabled}
-										readOnly={
-											Boolean(picker.installingSkill) ||
-											(asrRealtime && speechInputBusy)
-										}
-										rows={1}
-										className="block w-full resize-none rounded-md border-0 bg-transparent px-3 text-base outline-none placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-										style={{
-											minHeight: `${COLLAPSED_HEIGHT_PX}px`,
-											maxHeight: `${MAX_HEIGHT_PX}px`,
-											lineHeight: `${LINE_HEIGHT_PX}px`,
-											paddingTop: `${TEXTAREA_PADDING_Y_PX}px`,
-											paddingBottom: `${TEXTAREA_PADDING_Y_PX}px`,
-											overflowY: 'auto',
-										}}
-										autoFocus={true}
-									/>
-
-									{/* Autocomplete overlay — its padding and line-height mirror the
-							    textarea's, or the suggestion drifts off the real text. */}
-									{suggestion && isFocused && !picker.open && (
-										<div
-											className="pointer-events-none absolute left-0 top-0 px-3 text-base"
+											}}
+											onCompositionEnd={(e) => {
+												const input = e.currentTarget;
+												picker.updateTrigger(
+													input.value,
+													input.selectionStart,
+													input.selectionEnd,
+												);
+											}}
+											aria-autocomplete={resources ? 'list' : undefined}
+											aria-controls={picker.open ? picker.listId : undefined}
+											aria-activedescendant={
+												picker.open && picker.options.length
+													? picker.listId + '-' + picker.index
+													: undefined
+											}
+											onKeyDown={handleKeyDown}
+											onFocus={() => setIsFocused(true)}
+											onBlur={() => setIsFocused(false)}
+											placeholder={defaultPlaceholder}
+											disabled={disabled}
+											readOnly={
+												Boolean(picker.installingSkill) ||
+												(asrRealtime && speechInputBusy)
+											}
+											rows={1}
+											className="block w-full resize-none rounded-md border-0 bg-transparent px-3 text-base outline-none placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
 											style={{
+												minHeight: `${COLLAPSED_HEIGHT_PX}px`,
+												maxHeight: `${MAX_HEIGHT_PX}px`,
 												lineHeight: `${LINE_HEIGHT_PX}px`,
 												paddingTop: `${TEXTAREA_PADDING_Y_PX}px`,
 												paddingBottom: `${TEXTAREA_PADDING_Y_PX}px`,
-												whiteSpace: 'pre-wrap',
-												wordWrap: 'break-word',
+												overflowY: 'auto',
 											}}
-										>
-											{/* Invisible input text */}
-											<span className="invisible">{value}</span>
-											{/* Suggestion text */}
-											<span className="text-muted-foreground">
-												{suggestion}
-											</span>
-											{/* Tab hint */}
-											<span className="ml-2 text-xs text-muted-foreground">
-												<Kbd>Tab</Kbd> {t('textInput.toComplete')}
-											</span>
-										</div>
-									)}
+											autoFocus={true}
+										/>
+
+										{/* Autocomplete overlay — its padding and line-height mirror the
+							    textarea's, or the suggestion drifts off the real text. */}
+										{suggestion && isFocused && !picker.open && (
+											<div
+												className="pointer-events-none absolute left-0 top-0 px-3 text-base"
+												style={{
+													lineHeight: `${LINE_HEIGHT_PX}px`,
+													paddingTop: `${TEXTAREA_PADDING_Y_PX}px`,
+													paddingBottom: `${TEXTAREA_PADDING_Y_PX}px`,
+													whiteSpace: 'pre-wrap',
+													wordWrap: 'break-word',
+												}}
+											>
+												{/* Invisible input text */}
+												<span className="invisible">{value}</span>
+												{/* Suggestion text */}
+												<span className="text-muted-foreground">
+													{suggestion}
+												</span>
+												{/* Tab hint */}
+												<span className="ml-2 text-xs text-muted-foreground">
+													<Kbd>Tab</Kbd> {t('textInput.toComplete')}
+												</span>
+											</div>
+										)}
+									</div>
 								</div>
 
 								{/* Collapsed-height box centring the buttons, so a single line still
@@ -854,6 +905,7 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 											)}
 										</DropdownMenuContent>
 									</DropdownMenu>
+									{modeControl}
 									{permissionControl}
 									<div className="ml-auto flex min-w-0 max-w-full items-center gap-0.5">
 										{modelControl}
@@ -953,6 +1005,7 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 									{/* Hidden file input */}
 									<input
 										ref={fileInputRef}
+										disabled={attachDisabled}
 										type="file"
 										multiple
 										accept={acceptAttr}

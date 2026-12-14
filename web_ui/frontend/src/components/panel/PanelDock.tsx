@@ -14,6 +14,7 @@ import { Separator } from '@/components/ui/separator';
  * look its descriptor up in {@link PanelDockProps.panels}.
  */
 export type PanelKey =
+	| 'outputs'
 	| 'plan'
 	| 'mcp'
 	| 'skill'

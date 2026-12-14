@@ -3,7 +3,8 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { knowledgeBaseApi } from '@/api';
 import type { KnowledgeChunk, KnowledgeDocumentView } from '@/api';
-import { ApiError } from '@/api/client';
+import { ApiError, client } from '@/api/client';
+import { PreviewBody } from '@/components/dialog/DocumentPreview';
 import { Markdown } from '@/components/markdown';
 import { Badge } from '@/components/ui/badge.tsx';
 import { Button } from '@/components/ui/button.tsx';
@@ -24,6 +25,7 @@ import {
 } from '@/components/ui/sheet.tsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs.tsx';
 import { useTranslation } from '@/i18n/useI18n.ts';
+import { isOffice } from '@/lib/document-preview';
 
 const CHUNK_PAGE_SIZE = 20;
 
@@ -61,9 +63,25 @@ function mediaType(doc: KnowledgeDocumentView): string {
 export function DocumentDetailDrawer({ open, onOpenChange, knowledgeBaseId, document }: Props) {
 	const { t } = useTranslation();
 
+	const office = isOffice(document.filename);
+	const handleDownload = useCallback(async () => {
+		try {
+			const { token } = await knowledgeBaseApi.createDocumentDownloadToken(
+				knowledgeBaseId,
+				document.id,
+			);
+			window.open(
+				knowledgeBaseApi.documentContentUrl(knowledgeBaseId, document.id, token, true),
+				'_blank',
+			);
+		} catch {
+			// The client already toasts the failure.
+		}
+	}, [knowledgeBaseId, document.id]);
+
 	return (
 		<Sheet open={open} onOpenChange={onOpenChange}>
-			<SheetContent className="flex w-full sm:!max-w-[560px] flex-col gap-y-4 p-4">
+			<SheetContent className="flex !w-full sm:!max-w-[560px] sm:has-[.kb-preview[data-state=active]]:!max-w-[80vw] flex-col gap-y-4 p-4">
 				<SheetHeader className="px-0">
 					<SheetTitle className="flex items-center gap-x-2">
 						<FileText className="size-4 shrink-0" />
@@ -77,14 +95,22 @@ export function DocumentDetailDrawer({ open, onOpenChange, knowledgeBaseId, docu
 				</SheetHeader>
 
 				<Tabs defaultValue="chunks" className="flex min-h-0 flex-1 flex-col gap-y-3">
-					<TabsList className="w-fit">
-						<TabsTrigger value="chunks">
-							{t('knowledge.documentDetail.chunksTab')}
-						</TabsTrigger>
-						<TabsTrigger value="preview">
-							{t('knowledge.documentDetail.previewTab')}
-						</TabsTrigger>
-					</TabsList>
+					<div className="flex items-center justify-between gap-2">
+						<TabsList className="w-fit">
+							<TabsTrigger value="chunks">
+								{t('knowledge.documentDetail.chunksTab')}
+							</TabsTrigger>
+							<TabsTrigger value="preview">
+								{t('knowledge.documentDetail.previewTab')}
+							</TabsTrigger>
+						</TabsList>
+						{office && (
+							<Button size="sm" variant="outline" onClick={handleDownload}>
+								<Download />
+								{t('documents.download')}
+							</Button>
+						)}
+					</div>
 					<TabsContent value="chunks" className="min-h-0 flex-1 overflow-y-auto">
 						<ChunksTab
 							open={open}
@@ -92,16 +118,35 @@ export function DocumentDetailDrawer({ open, onOpenChange, knowledgeBaseId, docu
 							document={document}
 						/>
 					</TabsContent>
-					<TabsContent value="preview" className="min-h-0 flex-1 overflow-y-auto">
-						<PreviewTab
-							open={open}
-							knowledgeBaseId={knowledgeBaseId}
-							document={document}
-						/>
+					<TabsContent
+						value="preview"
+						className="kb-preview min-h-0 flex-1 overflow-y-auto"
+					>
+						{office ? (
+							<div className="document-reader h-full overflow-auto">
+								<PreviewBody
+									key={document.id}
+									name={document.filename}
+									load={(signal) =>
+										client.stream(
+											`/knowledge_bases/${knowledgeBaseId}/documents/${document.id}`,
+											{ signal, silent: true },
+										)
+									}
+								/>
+							</div>
+						) : (
+							<PreviewTab
+								open={open}
+								knowledgeBaseId={knowledgeBaseId}
+								document={document}
+								handleDownload={handleDownload}
+							/>
+						)}
 					</TabsContent>
 				</Tabs>
 
-				<SheetFooter className="px-0">
+				<SheetFooter className="p-0">
 					<Button variant="ghost" onClick={() => onOpenChange(false)}>
 						{t('common.close')}
 					</Button>
@@ -245,7 +290,12 @@ function ChunksTab({ open, knowledgeBaseId, document }: TabProps) {
 	);
 }
 
-function PreviewTab({ open, knowledgeBaseId, document }: TabProps) {
+function PreviewTab({
+	open,
+	knowledgeBaseId,
+	document,
+	handleDownload,
+}: TabProps & { handleDownload: () => void }) {
 	const { t } = useTranslation();
 	const media = mediaType(document);
 	// Oversized text falls through to the download branch rather than
@@ -293,21 +343,6 @@ function PreviewTab({ open, knowledgeBaseId, document }: TabProps) {
 			cancelled = true;
 		};
 	}, [open, knowledgeBaseId, document.id, isText, isPdf, isImage]);
-
-	const handleDownload = useCallback(async () => {
-		try {
-			const { token } = await knowledgeBaseApi.createDocumentDownloadToken(
-				knowledgeBaseId,
-				document.id,
-			);
-			window.open(
-				knowledgeBaseApi.documentContentUrl(knowledgeBaseId, document.id, token, true),
-				'_blank',
-			);
-		} catch {
-			// The client already toasts the failure.
-		}
-	}, [knowledgeBaseId, document.id]);
 
 	if (loading) {
 		return (

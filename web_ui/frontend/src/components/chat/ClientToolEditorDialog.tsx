@@ -117,7 +117,7 @@ export function ClientToolEditorDialog({
 
 					<div className="space-y-1.5">
 						<Label htmlFor={`${baseId}-name`}>{t('clientTools.editor.toolName')}</Label>
-						<div className="flex rounded-lg border border-input bg-background focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+						<div className="flex rounded-lg border border-input bg-background">
 							<span className="flex items-center border-r border-input px-2.5 font-mono text-xs text-muted-foreground">
 								client__
 							</span>
@@ -126,7 +126,7 @@ export function ClientToolEditorDialog({
 								value={draft.name}
 								maxLength={56}
 								aria-invalid={error?.field === 'name'}
-								className="border-0 font-mono focus-visible:ring-0"
+								className="border-0 font-mono"
 								placeholder={t('clientTools.editor.toolNamePlaceholder')}
 								onChange={(event) => setField('name', event.target.value)}
 							/>

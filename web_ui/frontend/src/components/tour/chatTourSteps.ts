@@ -31,7 +31,7 @@ export const buildChatTour = (t: TFunction): Tour => ({
 			title: t('tour.llmSelect.title'),
 			content: t('tour.llmSelect.content'),
 			selector: '#tour-llm-select',
-			side: 'bottom',
+			side: 'top',
 			showControls: false,
 			pointerPadding: 6,
 			pointerRadius: 20,

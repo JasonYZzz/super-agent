@@ -1,4 +1,4 @@
-import { ChevronDown, PlusCircle, Ban } from 'lucide-react';
+import { ChevronDown, KeyRound, Ban, Check } from 'lucide-react';
 
 import type { ChatModelConfig } from '@/api';
 import { Button } from '@/components/ui/button';
@@ -22,6 +22,7 @@ import { credentialLabel } from '@/utils/common';
 
 interface Props extends Omit<React.ComponentPropsWithoutRef<typeof Button>, 'onChange' | 'value'> {
 	side?: 'top' | 'bottom';
+	plainTrigger?: boolean;
 	value?: ChatModelConfig | null;
 	/**
 	 * Called when the user selects a model, or — when `allowClear` is true —
@@ -48,10 +49,11 @@ export function LlmSelect({
 	allowClear = false,
 	clearLabel,
 	side = 'bottom',
+	plainTrigger = false,
 	className,
 	...props
 }: Props) {
-	const { groups, loading } = useAvailableModels();
+	const { groups, loading, error } = useAvailableModels();
 	const { t } = useTranslation();
 	// Credentials whose model list failed to load come back with an empty
 	// `models` array; drop them so they don't render empty submenus
@@ -60,12 +62,18 @@ export function LlmSelect({
 		.filter(([, usable]) => usable.length > 0);
 	const hasOptions = groupEntries.length > 0;
 
+	const isSelected = (id: string, name: string, modelClass: string) =>
+		value?.credential_id === id &&
+		value.model === name &&
+		(!value.model_class || value.model_class === modelClass);
 	const handleSelect = (
 		type: string,
 		credentialId: string,
 		model: string,
 		modelClass: string,
 	) => {
+		// Re-selecting the active model must preserve its configured parameters.
+		if (isSelected(credentialId, model, modelClass)) return;
 		onChange?.({
 			type,
 			credential_id: credentialId,
@@ -79,25 +87,45 @@ export function LlmSelect({
 		if (!value?.model) {
 			return loading ? t('llm-select.loading') : (placeholder ?? t('llm-select.placeholder'));
 		}
-		return findChatModelCard(groups, value)?.label ?? value.model;
+		const label = findChatModelCard(groups, value)?.label ?? value.model;
+		const providers = Object.values(groups).flat();
+		if (!loading && !error && !providers.some((p) => p.credential.id === value.credential_id))
+			return t('llm-select.missingCredential', { model: label });
+		const matching = providers.filter((p) =>
+			p.models.some(
+				(card) =>
+					card.name === value.model &&
+					(!value.model_class || card.model_class === value.model_class),
+			),
+		);
+		const current = matching.find((p) => p.credential.id === value.credential_id);
+		return matching.length > 1 && current
+			? label + ' · ' + credentialLabel(current.credential)
+			: label;
 	})();
 
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
 				<Button
-					variant="outline"
+					title={displayLabel}
+					variant={plainTrigger ? 'ghost' : 'outline'}
 					size="sm"
-					className={cn('justify-between gap-1 font-normal', className)}
+					className={cn(
+						'justify-between gap-1 font-normal',
+						plainTrigger &&
+							'min-w-0 shrink rounded-full border-0 px-2 text-muted-foreground focus-visible:underline focus-visible:underline-offset-4 focus-visible:ring-0 focus-visible:ring-offset-0',
+						className,
+					)}
 					{...props}
 				>
 					<span className="truncate">{displayLabel}</span>
-					<ChevronDown className="size-3.5 text-muted-foreground" />
+					{!plainTrigger && <ChevronDown className="size-3.5 text-muted-foreground" />}
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent
 				side={side}
-				align="start"
+				align={plainTrigger ? 'end' : 'start'}
 				className="min-w-48 max-h-72 overflow-y-auto"
 			>
 				{!loading && !hasOptions ? (
@@ -128,6 +156,13 @@ export function LlmSelect({
 												}
 											>
 												{m.label}
+												{isSelected(
+													usable[0].credential.id,
+													m.name,
+													m.model_class,
+												) && (
+													<Check aria-hidden className="ml-auto size-4" />
+												)}
 											</DropdownMenuItem>
 										))
 									: usable.map(({ credential, models }) => (
@@ -150,6 +185,16 @@ export function LlmSelect({
 																}
 															>
 																{m.label}
+																{isSelected(
+																	credential.id,
+																	m.name,
+																	m.model_class,
+																) && (
+																	<Check
+																		aria-hidden
+																		className="ml-auto size-4"
+																	/>
+																)}
 															</DropdownMenuItem>
 														))}
 													</DropdownMenuSubContent>
@@ -169,8 +214,8 @@ export function LlmSelect({
 				)}
 				{onAddCredential && (
 					<DropdownMenuItem onSelect={onAddCredential}>
-						<PlusCircle className="size-4" />
-						<span>{t('llm-select.addCredential')}</span>
+						<KeyRound className="size-4" />
+						<span>{t('settings.credentials')}</span>
 					</DropdownMenuItem>
 				)}
 			</DropdownMenuContent>

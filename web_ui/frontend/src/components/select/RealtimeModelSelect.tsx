@@ -1,4 +1,4 @@
-import { AudioLines, Ban, ChevronDown, PlusCircle } from 'lucide-react';
+import { AudioLines, Ban, ChevronDown, KeyRound } from 'lucide-react';
 
 import type { RealtimeModelCard, RealtimeModelConfig } from '@/api';
 import { Button } from '@/components/ui/button';
@@ -128,8 +128,8 @@ export function RealtimeModelSelect({
 					{t('realtime.disable')}
 				</DropdownMenuItem>
 				<DropdownMenuItem onSelect={onAddCredential}>
-					<PlusCircle className="size-4" />
-					{t('llm-select.addCredential')}
+					<KeyRound className="size-4" />
+					{t('settings.credentials')}
 				</DropdownMenuItem>
 			</DropdownMenuContent>
 		</DropdownMenu>

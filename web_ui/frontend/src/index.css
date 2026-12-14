@@ -176,11 +176,11 @@ svg.lucide {
 	   face. Naming the CJK faces explicitly keeps that fallback deliberate
 	   and identical across platforms instead of letting each OS pick. */
 	--font-heading:
-		'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC', 'Microsoft YaHei',
-		system-ui, 'Helvetica Neue', Helvetica, Arial, sans-serif;
+		'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC', 'Microsoft YaHei', system-ui,
+		'Helvetica Neue', Helvetica, Arial, sans-serif;
 	--font-sans:
-		'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC', 'Microsoft YaHei',
-		system-ui, 'Helvetica Neue', Helvetica, Arial, sans-serif;
+		'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC', 'Microsoft YaHei', system-ui,
+		'Helvetica Neue', Helvetica, Arial, sans-serif;
 	--font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
 	--color-canvas: var(--bg);
 	--color-rail: var(--rail);
@@ -421,7 +421,6 @@ svg.lucide {
 	   Medium weight plus zero tracking restores parity with the Latin
 	   display sizes. The live rule is the unlayered one below. */
 
-
 	/* One curve, two durations, for every interactive surface. Without
 	   this, state changes on buttons/inputs snapped while everything else
 	   in the app eased. */
@@ -460,7 +459,7 @@ svg.lucide {
 	}
 
 	.chat-greeting {
-		font-family: Georgia, "Songti SC", "Noto Serif CJK SC", SimSun, serif;
+		font-family: Georgia, 'Songti SC', 'Noto Serif CJK SC', SimSun, serif;
 		font-size: clamp(1.7rem, 3.2vw, 2.6rem);
 		font-weight: 500;
 		line-height: 1.25;
@@ -505,6 +504,34 @@ svg.lucide {
 	to {
 		opacity: 1;
 		transform: translateY(0);
+	}
+}
+
+/* Keep the resting border and validation styles when a field is clicked.
+   Apply the keyboard indicator to the field once, including inside composite controls. */
+:root
+	:is(
+		input:not(
+			[type='checkbox'],
+			[type='radio'],
+			[type='range'],
+			[type='file'],
+			[type='submit'],
+			[type='button'],
+			[type='reset'],
+			[type='color'],
+			[type='image']
+		),
+		textarea,
+		select,
+		[contenteditable='true'],
+		[data-slot='select-trigger']
+	):focus {
+	outline: none;
+
+	&:focus-visible:where(:root[data-tab-focus] *) {
+		outline: 2px solid var(--ring);
+		outline-offset: 2px;
 	}
 }
 
@@ -582,22 +609,60 @@ html:lang(zh)
 }
 
 /* The document and conversation each own their scrolling surface. */
-:root { --document-drawer-width: clamp(30rem, 44vw, 58rem); }
-.document-drawer { width: min(100%, 44rem); }
-.document-drawer[data-document-drawer='expanded'] { width: 100%; }
-@media (min-width: 1200px) {
-	.document-drawer[data-document-drawer='split'] { width: var(--document-drawer-width); }
+.document-drawer {
+	width: min(100%, max(80vw, 58rem));
+}
+.document-drawer[data-document-drawer='expanded'] {
+	width: 100%;
+}
+@media (min-width: 1024px) {
+	body:has([data-document-drawer='split'][data-state='open']) {
+		--document-drawer-width: min(67vw, calc(100vw - 28rem));
+	}
+	body:has([data-document-drawer='split'][data-state='open']):has(.chat-sessions) {
+		--document-drawer-width: min(78vw, calc(100vw - 25rem));
+	}
+	.document-drawer[data-document-drawer='split'] {
+		width: var(--document-drawer-width);
+	}
 	body:has([data-document-drawer='split'][data-state='open']) .app-shell {
 		margin-inline-end: var(--document-drawer-width);
 	}
+	body:has([data-document-drawer='split'][data-state='open'])
+		.app-shell:has(.chat-sessions)
+		:is(.chat-sessions, .app-rail) {
+		display: none;
+	}
+}
+.document-reader:has(> .office-viewer) {
+	padding: 0;
+	overflow: hidden;
 }
 .document-reader > :is(.cn-markdown, pre, p) {
 	max-width: 68ch;
 	margin-inline: auto;
 }
-.document-reader .cn-markdown { font-size: 0.975rem; line-height: 1.8; }
+.document-reader .cn-markdown {
+	font-size: 0.975rem;
+	line-height: 1.8;
+}
 .document-reader .cn-markdown :is(h1, h2) {
 	font-family: Georgia, 'Songti SC', 'Noto Serif CJK SC', serif;
 	line-height: 1.35;
 }
-.document-reader:has(> iframe) { padding: 0; overflow: hidden; }
+.document-reader:has(> iframe) {
+	padding: 0;
+	overflow: hidden;
+}
+
+/* A source list leaves the composer and answer usable alongside it. */
+@media (min-width: 1024px) {
+	body:has([data-source-drawer='split'][data-state='open']) .app-shell {
+		margin-inline-end: 27rem;
+	}
+}
+@media (min-width: 1024px) and (max-width: 1535px) {
+	body:has([data-source-drawer='split'][data-state='open']) .chat-sessions {
+		display: none;
+	}
+}

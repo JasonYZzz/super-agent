@@ -1,11 +1,20 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { Onborda, OnbordaProvider } from 'onborda';
-import { useMemo, useState } from 'react';
-import { createBrowserRouter, Navigate, RouterProvider, useNavigate } from 'react-router-dom';
+import { useMemo } from 'react';
+import {
+	createBrowserRouter,
+	Navigate,
+	RouterProvider,
+	useLocation,
+	useNavigate,
+} from 'react-router-dom';
 import { Toaster } from 'sonner';
 
+import { Groups } from './pages/groups';
+import { BotHome } from './pages/groups/BotHome';
 import { MCPHubPage } from './pages/mcp';
 import { SkillHubPage } from './pages/skill';
+import { Workbench } from './pages/workbench';
 import { RouteError } from '@/components/error/RouteError';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { buildChatTour } from '@/components/tour/chatTourSteps';
@@ -15,19 +24,37 @@ import { useTranslation } from '@/i18n/useI18n';
 import { queryClient } from '@/lib/query-client';
 import { ChannelPage } from '@/pages/channel';
 import { ChatPage } from '@/pages/chat';
-import { CredentialPage } from '@/pages/credential';
 import { KnowledgePage } from '@/pages/knowledge';
 import { LegacyTaskRedirect } from '@/pages/runs';
 import { SchedulePage } from '@/pages/schedule';
 import { SetupPage } from '@/pages/setup';
 import { VoiceProfilePage } from '@/pages/voice-profile';
 
+function ConnectedLayout() {
+	const location = useLocation();
+	if (!localStorage.getItem('server_url'))
+		return (
+			<Navigate
+				replace
+				to="/setup"
+				state={{ returnTo: location.pathname + location.search + location.hash }}
+			/>
+		);
+	return <AppLayout />;
+}
+
 function SetupPageRoute() {
 	const navigate = useNavigate();
+	const location = useLocation();
 	return (
 		<>
 			<div className="h-screen">
-				<SetupPage onComplete={() => navigate('/')} />
+				<SetupPage
+					onComplete={() => {
+						queryClient.clear();
+						navigate(location.state?.returnTo || '/', { replace: true });
+					}}
+				/>
 			</div>
 			<Toaster richColors position="top-right" />
 		</>
@@ -36,7 +63,7 @@ function SetupPageRoute() {
 
 const router = createBrowserRouter([
 	{
-		element: <AppLayout />,
+		element: <ConnectedLayout />,
 		errorElement: <RouteError />,
 		children: [
 			{
@@ -46,15 +73,29 @@ const router = createBrowserRouter([
 				// last-resort catch-all for AppLayout/AppSidebar crashes.
 				errorElement: <RouteError />,
 				children: [
-					{ path: '/', element: <Navigate to="/chat" replace /> },
+					{ path: '/', element: <Navigate to="/assistants" replace /> },
 					{
 						path: '/chat/:agentId?/:sessionId?/:memberId?',
 						element: <ChatPage />,
 					},
-					{ path: '/tasks/:id?', element: <LegacyTaskRedirect /> },
+					{ path: '/tasks/:id', element: <LegacyTaskRedirect /> },
+					...['/overview', '/tasks', '/assistants', '/attention', '/deliveries'].map(
+						(path) => ({ path, element: <Workbench /> }),
+					),
+					{ path: '/bots/:aid', element: <BotHome /> },
+					{ path: '/groups/:rid?', element: <Groups /> },
 					{ path: '/schedule', element: <SchedulePage /> },
 					{ path: '/channel', element: <ChannelPage /> },
-					{ path: '/credential', element: <CredentialPage /> },
+					{
+						path: '/credential',
+						element: (
+							<Navigate
+								replace
+								to="/assistants"
+								state={{ settingsTab: 'credentials' }}
+							/>
+						),
+					},
 					{ path: '/mcp', element: <MCPHubPage /> },
 					{ path: '/mcp/:hubId', element: <MCPHubPage /> },
 					{ path: '/skill', element: <SkillHubPage /> },
@@ -71,12 +112,7 @@ const router = createBrowserRouter([
 
 function App() {
 	const { t } = useTranslation();
-	const [setupComplete, setSetupComplete] = useState(() => !!localStorage.getItem('server_url'));
 	const tours = useMemo(() => [buildChatTour(t)], [t]);
-
-	if (!setupComplete) {
-		return <SetupPage onComplete={() => setSetupComplete(true)} />;
-	}
 
 	return (
 		<QueryClientProvider client={queryClient}>

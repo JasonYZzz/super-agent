@@ -37,6 +37,7 @@ export function AgentDialog({ onCreated, children }: Props) {
 	const { t } = useTranslation();
 	const { schema } = useAgentSchema();
 	const [open, setOpen] = useState(false);
+	const [role, setRole] = useState('custom');
 	const [submitting, setSubmitting] = useState(false);
 	const [values, setValues] = useState<AgentFormValues | null>(null);
 	const avatars = useBotAvatars();
@@ -52,6 +53,7 @@ export function AgentDialog({ onCreated, children }: Props) {
 			setValues(null);
 			setChoice(null);
 			setCreated(null);
+			setRole('custom');
 			setErrorMsg('');
 		}
 	}, [open, schema, values]);
@@ -113,6 +115,42 @@ export function AgentDialog({ onCreated, children }: Props) {
 					<AvatarPicker value={choice ?? defaultAvatar} onChange={setChoice} />
 					{schema && values ? (
 						<fieldset disabled={!!created}>
+							<label className="mb-4 grid gap-1 text-sm">
+								{t('people.role')}
+								<select
+									className="min-h-10 rounded-lg border px-2"
+									value={role}
+									onChange={(e) => {
+										const next = e.target.value;
+										setRole(next);
+										if (next !== 'custom') {
+											const description = t('people.' + next + 'Prompt');
+											setValues({
+												...values,
+												identity: {
+													...values.identity,
+													name:
+														!values.identity.name ||
+														values.identity.name === t('people.' + role)
+															? t('people.' + next)
+															: values.identity.name,
+													system_prompt: description,
+												},
+												invite_config: {
+													...values.invite_config,
+													invite_description: description,
+												},
+											});
+										}
+									}}
+								>
+									{['custom', 'research', 'writer', 'review'].map((r) => (
+										<option key={r} value={r}>
+											{t('people.' + r)}
+										</option>
+									))}
+								</select>
+							</label>
 							<AgentFormFields
 								schema={schema}
 								values={values}

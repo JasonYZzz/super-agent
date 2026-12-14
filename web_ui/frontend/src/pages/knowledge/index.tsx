@@ -1,11 +1,10 @@
 import { format } from 'date-fns';
 import { Ellipsis, Files, FlaskConical, Pencil, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import type { KnowledgeBaseView } from '@/api';
-import { CreateCredentialDialog } from '@/components/dialog/CreateCredentialDialog.tsx';
 import { CreateKnowledgeBaseDialog } from '@/components/dialog/CreateKnowledgeBaseDialog.tsx';
 import { DeleteDialog } from '@/components/dialog/DeleteDialog.tsx';
 import { EditKnowledgeBaseDialog } from '@/components/dialog/EditKnowledgeBaseDialog.tsx';
@@ -41,6 +40,7 @@ import {
 	SidebarMenuButton,
 	SidebarMenuItem,
 } from '@/components/ui/sidebar.tsx';
+import { SettingsContext } from '@/context/SettingsContext';
 import { useHarnessCapabilities } from '@/hooks/useHarnessCapabilities';
 import { useKnowledgeBases } from '@/hooks/useKnowledgeBases.ts';
 import { recordDate } from '@/lib/record-date';
@@ -209,8 +209,7 @@ const EnabledKnowledgePage = () => {
 	const { knowledgeBases, remove, refetch } = useKnowledgeBases();
 	const [selectedKbId, setSelectedKbId] = useState<string | undefined>(urlKbId);
 	const [createDialogOpen, setCreateDialogOpen] = useState(false);
-	const [credentialOpen, setCredentialOpen] = useState(false);
-	const [credentialRefetchTrigger, setCredentialRefetchTrigger] = useState(0);
+	const { openTab } = useContext(SettingsContext);
 
 	const [editTarget, setEditTarget] = useState<KnowledgeBaseView | null>(null);
 	const [deleteTarget, setDeleteTarget] = useState<KnowledgeBaseView | null>(null);
@@ -388,13 +387,7 @@ const EnabledKnowledgePage = () => {
 				open={createDialogOpen}
 				onOpenChange={setCreateDialogOpen}
 				onCreated={handleCreated}
-				onAddCredential={() => setCredentialOpen(true)}
-				credentialRefetchTrigger={credentialRefetchTrigger}
-			/>
-			<CreateCredentialDialog
-				open={credentialOpen}
-				onOpenChange={setCredentialOpen}
-				onCreated={() => setCredentialRefetchTrigger((n) => n + 1)}
+				onAddCredential={() => openTab('credentials')}
 			/>
 			<EditKnowledgeBaseDialog
 				open={editTarget !== null}

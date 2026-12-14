@@ -4,7 +4,7 @@ import { useHarnessCapabilities } from './useHarnessCapabilities';
 import { client } from '@/api/client';
 import { assistantScope } from '@/api/runs';
 
-export const defaultAvatar = 'shiba-inu-2';
+export const defaultAvatar = 'whale';
 
 interface AvatarLibrary {
 	catalog: { id: string; zh: string; en: string; source: string }[];

@@ -24,7 +24,8 @@ export const ChatTourController = ({ agentsCount, sessionsCount, onEnsureSidebar
 		const force = sessionStorage.getItem(FORCE_TOUR_KEY) === '1';
 		const done = localStorage.getItem(TOUR_DONE_KEY) === '1';
 		if (force) sessionStorage.removeItem(FORCE_TOUR_KEY);
-		if (!force && done) return;
+		// A task link takes the user straight to its pending decision, including on mobile.
+		if (!force && (done || window.location.hash)) return;
 		startedRef.current = true;
 		onEnsureSidebarOpen?.();
 		// Defer one tick so target elements are mounted.

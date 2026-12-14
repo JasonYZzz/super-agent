@@ -3,7 +3,17 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ChevronRight, CircleAlert, Clock3, LoaderCircle, Square } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
-import { assistantScope, budgetShare, runApi, runLabel, terminal, type Run } from '@/api/runs';
+import {
+	assistantScope,
+	budgetShare,
+	needsAttention,
+	runApi,
+	runHeading,
+	terminal,
+	type Run,
+} from '@/api/runs';
+import { ActivityDuration } from '@/components/chat/ASMessageBubble';
+import { RunContextNote } from '@/components/chat/RunContextNote';
 import {
 	stageForToolName,
 	stageOrder,
@@ -11,20 +21,6 @@ import {
 } from '@/components/chat/timeline-stage';
 import { TimelineDot, TimelineStage } from '@/components/chat/TimelineStage';
 import { useTranslation } from '@/i18n/useI18n';
-
-const waitingReasons = [
-	'approval',
-	'budget',
-	'consent',
-	'credential',
-	'domain',
-	'file',
-	'input',
-	'model',
-	'outline',
-	'stalled',
-];
-const reportPhases = ['prepare', 'engine', 'publication', 'published'];
 
 // The server logs run-state transitions, not tool work: label them as system
 // events instead of guessing a stage from the prose.
@@ -52,32 +48,31 @@ export function RunActivity({
 	useEffect(() => {
 		if (terminal(state)) setOpen(false);
 	}, [state]);
-	const consentRecorded =
-		state === 'waiting_user' && reason === 'consent' && run.detail === '已记录本次远程授权';
-	const needsAttention =
-		(state === 'waiting_user' && !consentRecorded) || state === 'waiting_reconciliation';
-	const heading = consentRecorded
-		? t('run.consentRecorded')
-		: state === 'waiting_user'
-			? reason && waitingReasons.includes(reason)
-				? t(`run.waiting.${reason}`)
-				: runLabel(run, t)
-			: state === 'waiting_job'
-				? progress?.phase && reportPhases.includes(progress.phase)
-					? t(`run.phases.${progress.phase}`)
-					: (run.detail || runLabel(run, t))
-				: runLabel(run, t);
+	const attention = needsAttention(run);
+	const heading = runHeading(run, t);
 	const Icon =
 		{
 			failed: CircleAlert,
 			canceled: Square,
 		}[state] ??
-		(needsAttention || state === 'retry_wait' || state === 'queued' ? Clock3 : LoaderCircle);
+		(attention || state === 'retry_wait' || state === 'queued' ? Clock3 : LoaderCircle);
 	const count = progress?.embedded;
 	const total = progress?.total;
 	// Spending is visible before the budget runs out, not only once it has.
 	const share = budgetShare(run);
 	const spent = share !== null && run.tokens > 0 ? Math.round(share * 100) : null;
+	const calls = run.usage?.model_calls ?? 0;
+	// A run that goes on until it is delivered has no budget to show: only what it spent.
+	const spend =
+		spent !== null ? (
+			<span className="font-mono tabular-nums" title={t('run.budgetTooltip')}>
+				{t('run.budget', { percent: spent })}
+			</span>
+		) : run.tokens > 0 ? (
+			<span className="font-mono tabular-nums" title={t('run.usageTooltip')}>
+				{t('run.usage', { count: run.tokens.toLocaleString() })}
+			</span>
+		) : null;
 	const embedding =
 		state === 'waiting_job' &&
 		(!progress?.phase || progress.phase === 'engine') &&
@@ -133,7 +128,7 @@ export function RunActivity({
 							className={`mt-0.5 size-4 shrink-0 ${
 								state === 'failed'
 									? 'text-destructive'
-									: needsAttention
+									: attention
 										? 'text-semantic-warning'
 										: Icon === LoaderCircle
 											? 'text-muted-foreground motion-safe:animate-spin'
@@ -149,7 +144,7 @@ export function RunActivity({
 							)}
 						</div>
 					</div>
-					{spent !== null && (
+					{!terminal(state) && spent !== null && (
 						<div className="grid gap-2">
 							<div
 								className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs"
@@ -212,38 +207,63 @@ export function RunActivity({
 						aria-hidden="true"
 						className="size-3.5 shrink-0 motion-safe:transition-transform group-open/activity:rotate-90"
 					/>
-					<TimelineStage stage={state === 'succeeded' ? 'done' : 'thinking'} />
-					<span className="font-medium">{t('run.record')}</span>
-					{/* Stage breakdown: colour-coded counts of what the run did, so
+					{terminal(state) ? (
+						<>
+							<ActivityDuration
+								blocks={activityBlocks}
+								elapsed={run.updated - run.created}
+							/>
+							{spend}
+						</>
+					) : (
+						<>
+							<TimelineStage stage={state === 'succeeded' ? 'done' : 'thinking'} />
+							<span className="font-medium">{t('run.record')}</span>
+							{/* Stage breakdown: colour-coded counts of what the run did, so
 					    the collapsed row answers "how far along" at a glance
 					    instead of only after expanding. */}
-					{stageCounts.length > 0 && (
-						<span className="flex items-center gap-x-2">
-							{stageCounts.map(([stage, count]) => (
-								<TimelineStage key={stage} stage={stage} className="gap-1">
-									<span className="font-mono tabular-nums">{count}</span>
-								</TimelineStage>
-							))}
-						</span>
-					)}
-					{progress?.rows != null && (
-						<span title={t('run.precheckTooltip')}>
-							{t('run.precheck', { count: progress.rows.toLocaleString() })}
-						</span>
-					)}
-					{run.round > 0 && (
-						<span className="tabular-nums" title={t('run.roundTooltip')}>
-							{t('run.rounds', { count: run.round })}
-						</span>
-					)}
-					{spent !== null && (
-						<span className="font-mono tabular-nums" title={t('run.budgetTooltip')}>
-							{t('run.budget', { percent: spent })}
-						</span>
+							{stageCounts.length > 0 && (
+								<span className="flex items-center gap-x-2">
+									{stageCounts.map(([stage, count]) => (
+										<TimelineStage key={stage} stage={stage} className="gap-1">
+											<span className="font-mono tabular-nums">{count}</span>
+										</TimelineStage>
+									))}
+								</span>
+							)}
+							{progress?.rows != null && (
+								<span title={t('run.precheckTooltip')}>
+									{t('run.precheck', { count: progress.rows.toLocaleString() })}
+								</span>
+							)}
+							{run.round > 0 && (
+								<span className="tabular-nums" title={t('run.roundTooltip')}>
+									{t('run.rounds', { count: run.round })}
+								</span>
+							)}
+							{spend}
+						</>
 					)}
 				</summary>
 				{open && (
 					<div className="border-t px-0 py-3">
+						{terminal(state) && (spent !== null || run.tokens > 0) && (
+							<p className="mb-3 text-xs text-muted-foreground">
+								{t('run.usageLine', {
+									tokens: run.tokens.toLocaleString(),
+									calls: calls.toLocaleString(),
+									tools: (run.usage?.tool_calls ?? 0).toLocaleString(),
+								})}
+								{spent !== null && (
+									<>
+										{' · '}
+										{t('run.budgetLabel')} {run.tokens.toLocaleString()} /{' '}
+										{run.limits?.tokens?.toLocaleString()}
+									</>
+								)}
+							</p>
+						)}
+						<RunContextNote run={run} />
 						{dialogue && (
 							<div className="mb-4 flex min-w-0 flex-col gap-3 border-b pb-4 text-sm text-foreground last:mb-0 last:border-b-0 last:pb-0">
 								{dialogue}

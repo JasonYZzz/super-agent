@@ -13,16 +13,20 @@ import {
 	Trash2,
 	Users,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import { ChatViewport } from './ChatViewport';
+import { sessionApi } from '@/api';
 import type { SessionRecord, SessionSourceKind } from '@/api';
 import { runApi, assistantScope } from '@/api/runs';
+import { RunInbox } from '@/components/chat/RunInbox';
 import { AgentDialog } from '@/components/dialog/AgentDialog';
 import { DeleteDialog } from '@/components/dialog/DeleteDialog';
 import { EditAgentDialog } from '@/components/dialog/EditAgentDialog';
 import { RenameSessionDialog } from '@/components/dialog/RenameSessionDialog';
+import { ConversationSearch } from '@/components/layout/ConversationSearch';
+import { ProjectTree } from '@/components/projects/Projects';
 import { AgentSelect } from '@/components/select/AgentSelect';
 import { ChatTourController } from '@/components/tour/ChatTourController';
 import { Button } from '@/components/ui/button';
@@ -56,10 +60,12 @@ import {
 import { AudioProvider } from '@/context/AudioContext';
 import { useAgents } from '@/hooks/useAgents';
 import { useHarnessCapabilities } from '@/hooks/useHarnessCapabilities';
+import { useProjects } from '@/hooks/useProjects';
 import { useSessions } from '@/hooks/useSessions';
 import { useTranslation } from '@/i18n/useI18n.ts';
 import { clearClientExternalToolSelection } from '@/lib/client-external-tool-store';
 import { recordDate } from '@/lib/record-date';
+import { Invite } from '@/pages/groups/Invite';
 
 /**
  * The chat page's outer shell. Responsibilities split cleanly:
@@ -125,6 +131,7 @@ const ChatPageInner = () => {
 
 	const {
 		sessions,
+		loading: sessionsLoading,
 		refetch: refetchSessions,
 		create: createSession,
 		update: updateSession,
@@ -139,7 +146,11 @@ const ChatPageInner = () => {
 	const [deleteSessionOpen, setDeleteSessionOpen] = useState(false);
 	const [sessionToDelete, setSessionToDelete] = useState<SessionRecord | null>(null);
 
+	const projectState = useProjects(urlSessionId);
+	const linked = new Set(projectState.projects.flatMap((p) => p.sessions.map((s) => s.id)));
+	const standalone = sessions.filter((v) => !linked.has(v.session.id));
 	const selectedAgent = agents.find((a) => a.id === urlAgentId) ?? null;
+	const personalAgent = agents.find((a) => a.id === assistant.data?.agent_id);
 	const currentView = sessions.find((v) => v.session.id === urlSessionId) ?? null;
 	// Show a per-origin icon only when sessions actually mix sources —
 	// a uniform list needs no disambiguation.
@@ -195,43 +206,100 @@ const ChatPageInner = () => {
 	// longer exists for this agent → reopen the last session viewed
 	// under *this* agent, falling back to the first available one.
 	useEffect(() => {
-		if (!urlAgentId || sessions.length === 0) return;
-		const matches = urlSessionId && sessions.some((v) => v.session.id === urlSessionId);
-		if (matches) return;
-		const remembered =
-			localStorage.getItem(LAST_AGENT_KEY) === urlAgentId
-				? localStorage.getItem(LAST_SESSION_KEY)
-				: null;
-		const view = sessions.find((v) => v.session.id === remembered) ?? sessions[0];
-		navigate(`/chat/${urlAgentId}/${view.session.id}`, { replace: true });
-	}, [urlAgentId, urlSessionId, sessions, navigate]);
+		if (!urlAgentId || !sessions.length || sessions.some((v) => v.session.id === urlSessionId))
+			return;
+		let current = true;
+		const fallback = (views: typeof sessions) => {
+			if (!current || !views.length || views.some((v) => v.session.id === urlSessionId))
+				return;
+			const remembered =
+				localStorage.getItem(LAST_AGENT_KEY) === urlAgentId
+					? localStorage.getItem(LAST_SESSION_KEY)
+					: null;
+			const view = views.find((v) => v.session.id === remembered) ?? views[0];
+			navigate(`/chat/${urlAgentId}/${view.session.id}`, { replace: true });
+		};
+		// A workbench launch can create the session before the cached list refreshes.
+		if (urlSessionId) void refetchSessions().then(fallback);
+		else fallback(sessions);
+		return () => {
+			current = false;
+		};
+	}, [urlAgentId, urlSessionId, sessions, navigate, refetchSessions]);
 
-	/**
-	 * Create a new session under the currently selected agent and
-	 * pre-fill it with the model + fallback the currently open session
-	 * is using (so "new chat" inherits whatever the user just had
-	 * configured). Falls back to any other session under this agent
-	 * when there is no current one — keeps the model choice sticky
-	 * across "delete last → create new" instead of dropping back to
-	 * whatever ChatViewport's auto-pick happens to land on. Navigates
-	 * to the freshly created session.
-	 */
+	// The click lock covers both the empty-history check and the creation request.
+	// An unnamed durable run may have no native messages, so check both histories.
+	const creationLock = useRef(false);
+	const [creating, setCreating] = useState(false);
 	const handleCreateSession = async () => {
-		if (!urlAgentId) return;
-		const seedConfig = currentView?.session.config ?? sessions[0]?.session.config;
-		const res = await createSession({
-			agent_id: urlAgentId,
-			...(seedConfig?.chat_model_config
-				? { chat_model_config: seedConfig.chat_model_config }
-				: {}),
-			...(seedConfig?.fallback_chat_model_config
-				? { fallback_chat_model_config: seedConfig.fallback_chat_model_config }
-				: {}),
-			...(seedConfig?.realtime_model_config
-				? { realtime_model_config: seedConfig.realtime_model_config }
-				: {}),
-		});
-		navigate(`/chat/${urlAgentId}/${res.session_id}`);
+		if (!urlAgentId || creationLock.current) return;
+		creationLock.current = true;
+		setCreating(true);
+		const route = location.pathname;
+		const openDraft = async () => {
+			if (location.pathname !== route) return;
+			// A second tab may have created an empty draft while this tab waited.
+			const latest = (await sessionApi.list(urlAgentId)).sessions;
+			const membership = projectState.enabled
+				? (await projectState.query.refetch({ throwOnError: true })).data
+				: [];
+			const drafts = latest.filter(
+				(view) =>
+					view &&
+					!membership?.some((p) => p.sessions.some((s) => s.id === view.session.id)) &&
+					view.status === 'idle' &&
+					view.session.origin.type === 'user' &&
+					!view.team &&
+					(!view.session.config.name || TIMESTAMP_NAME.test(view.session.config.name)),
+			);
+			// Try the latest draft as well when the active conversation still has a placeholder name.
+			const candidates = new Set([
+				drafts.find((v) => v.session.id === urlSessionId),
+				drafts[0],
+			]);
+			for (const candidate of candidates) {
+				if (!candidate) continue;
+				const id = candidate.session.id;
+				const [history, runs] = await Promise.all([
+					sessionApi.messages(id, urlAgentId, { limit: 1 }),
+					capabilities.data?.assistant_chat ? runApi.list(id) : Promise.resolve([]),
+				]);
+				if (location.pathname !== route) return;
+				if (!history.messages.length && !history.is_running && !runs.length) {
+					navigate(`/chat/${urlAgentId}/${id}`);
+					setOpenMobile(false);
+					return;
+				}
+			}
+			const seedConfig = currentView?.session.config ?? latest[0]?.session.config;
+			const res = await createSession({
+				agent_id: urlAgentId,
+				...(seedConfig?.chat_model_config
+					? { chat_model_config: seedConfig.chat_model_config }
+					: {}),
+				...(seedConfig?.fallback_chat_model_config
+					? { fallback_chat_model_config: seedConfig.fallback_chat_model_config }
+					: {}),
+				...(seedConfig?.realtime_model_config
+					? { realtime_model_config: seedConfig.realtime_model_config }
+					: {}),
+			});
+			if (location.pathname === route) {
+				navigate(`/chat/${urlAgentId}/${res.session_id}`);
+				setOpenMobile(false);
+			}
+		};
+		try {
+			if (navigator.locks) {
+				const key = JSON.stringify(['new-chat', ...assistantScope(), urlAgentId]);
+				await navigator.locks.request(key, openDraft);
+			} else await openDraft();
+		} catch {
+			// The API client displays the failure and the same action can be retried.
+		} finally {
+			creationLock.current = false;
+			setCreating(false);
+		}
 	};
 
 	const handleAgentDeleted = async () => {
@@ -241,6 +309,7 @@ const ChatPageInner = () => {
 
 	const handleDeleteSession = async (sessionId: string) => {
 		await removeSession(sessionId);
+		if (projectState.enabled) await projectState.refresh();
 		if (urlAgentId) clearClientExternalToolSelection(urlAgentId, sessionId);
 		// If we just removed the session the URL is pointing at, fall
 		// back to the parent /chat/:agentId path; the redirect effect
@@ -258,15 +327,16 @@ const ChatPageInner = () => {
 	const handleRenameConfirm = async (name: string) => {
 		if (!renameSession) return;
 		await updateSession(renameSession.id, { name });
+		if (projectState.enabled) await projectState.refresh();
 	};
 
-	const todaySessions = sessions.filter((sess) => isToday(recordDate(sess.session.created_at)));
-	const earlierSessions = sessions.filter(
+	const todaySessions = standalone.filter((sess) => isToday(recordDate(sess.session.created_at)));
+	const earlierSessions = standalone.filter(
 		(sess) => !isToday(recordDate(sess.session.created_at)),
 	);
 
 	return (
-		<div className="flex h-full w-full">
+		<div className="flex h-full min-h-0 w-full">
 			{/*
 			 * Desktop stays `collapsible="none"` so the session list sits in
 			 * normal flow beside the app rail (AppSidebar). Mobile switches to
@@ -276,23 +346,26 @@ const ChatPageInner = () => {
 			 */}
 			<Sidebar
 				collapsible={isMobile ? 'offcanvas' : 'none'}
-				className="border-r border-sidebar-border"
+				className="chat-sessions border-r border-sidebar-border"
 			>
 				{/* Scrolling moves down to the session list below, so the
 				    agent picker and the new-session button stay put. */}
 				<SidebarContent className="my-0 overflow-hidden">
 					<SidebarGroup className="px-2 py-0">
-						<SidebarGroupLabel className="justify-between">
-							{t('common.agent')}
-							<AgentDialog onCreated={refetchAgents}>
-								<Button
-									variant="ghost"
-									size="icon-xs"
-									title={t('dialog-agent-create.title')}
-								>
-									<Plus id="tour-create-agent" className="size-3.5" />
-								</Button>
-							</AgentDialog>
+						<SidebarGroupLabel className="min-h-11 justify-between">
+							{t('desk.assistants')}
+							<div className="flex items-center">
+								{!isMobile && <ConversationSearch inChat />}
+								<AgentDialog onCreated={refetchAgents}>
+									<Button
+										variant="ghost"
+										size="icon-xs"
+										title={t('dialog-agent-create.title')}
+									>
+										<Plus id="tour-create-agent" className="size-3.5" />
+									</Button>
+								</AgentDialog>
+							</div>
 						</SidebarGroupLabel>
 						<SidebarGroupContent className="flex items-center">
 							<AgentSelect
@@ -332,13 +405,7 @@ const ChatPageInner = () => {
 							</DropdownMenu>
 						</SidebarGroupContent>
 					</SidebarGroup>
-					<SidebarGroup className="mt-5 min-h-0 flex-1 px-2 py-0">
-						<SidebarGroupLabel className="justify-between">
-							{t('chat.session.label')}
-							<span className="text-[10px] text-text-data font-mono">
-								{sessions.length}
-							</span>
-						</SidebarGroupLabel>
+					<SidebarGroup className="mt-1 min-h-0 flex-1 px-2 py-0">
 						<SidebarGroupContent className="flex min-h-0 flex-1 flex-col">
 							<SidebarGroup>
 								<SidebarMenu className="mb-2">
@@ -349,7 +416,14 @@ const ChatPageInner = () => {
 									<Button
 										id="tour-create-session"
 										variant="outline"
-										className="border-primary/35 text-primary hover:border-primary/60 hover:bg-primary/8 hover:text-primary"
+										className="justify-start border-border/80 bg-card px-3 font-medium hover:bg-sidebar-accent"
+										disabled={
+											!urlAgentId ||
+											sessionsLoading ||
+											creating ||
+											capabilities.isPending
+										}
+										aria-busy={creating}
 										onClick={handleCreateSession}
 									>
 										<Plus />
@@ -359,214 +433,259 @@ const ChatPageInner = () => {
 							</SidebarGroup>
 
 							<div className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
-								{sessions.length === 0 ? (
-									<Empty className="border-none py-4 min-h-50">
-										<EmptyHeader>
-											<EmptyMedia variant="icon">
-												<MessageSquareDashed />
-											</EmptyMedia>
-											<EmptyTitle>{t('chat.session.emptyTitle')}</EmptyTitle>
-											<EmptyDescription>
-												{urlAgentId
-													? t('chat.session.emptyHasAgent')
-													: t('chat.session.emptyNoAgent')}
-											</EmptyDescription>
-										</EmptyHeader>
-									</Empty>
+								<ProjectTree
+									agent={urlAgentId ?? null}
+									session={urlSessionId ?? null}
+									agents={agents}
+								/>
+								<SidebarGroupLabel className="justify-between">
+									{projectState.enabled
+										? t('projects.free')
+										: t('chat.session.label')}
+									<span className="text-[10px] text-text-data font-mono">
+										{standalone.length}
+									</span>
+								</SidebarGroupLabel>
+								{standalone.length === 0 ? (
+									projectState.enabled ? null : (
+										<Empty className="border-none py-4 min-h-50">
+											<EmptyHeader>
+												<EmptyMedia variant="icon">
+													<MessageSquareDashed />
+												</EmptyMedia>
+												<EmptyTitle>
+													{t('chat.session.emptyTitle')}
+												</EmptyTitle>
+												<EmptyDescription>
+													{urlAgentId
+														? t('chat.session.emptyHasAgent')
+														: t('chat.session.emptyNoAgent')}
+												</EmptyDescription>
+											</EmptyHeader>
+										</Empty>
+									)
 								) : (
 									<>
-										<SidebarGroup>
-											<SidebarGroupLabel>
-												{t('chat.session.today')}
-											</SidebarGroupLabel>
-											<SidebarGroupContent>
-												<SidebarMenu>
-													{todaySessions.map((view) => {
-														const session = view.session;
-														const SourceIcon =
-															SOURCE_ICON[session.origin.type] ??
-															BotMessageSquare;
-														return (
-															<SidebarMenuItem key={session.id}>
-																{/* Wider right gutter than the stock
+										{todaySessions.length > 0 && (
+											<SidebarGroup>
+												<SidebarGroupLabel>
+													{t('chat.session.today')}
+												</SidebarGroupLabel>
+												<SidebarGroupContent>
+													<SidebarMenu>
+														{todaySessions.map((view) => {
+															const session = view.session;
+															const SourceIcon =
+																SOURCE_ICON[session.origin.type] ??
+																BotMessageSquare;
+															return (
+																<SidebarMenuItem key={session.id}>
+																	{/* Wider right gutter than the stock
 															    pr-8: the badge holds a mono timestamp. */}
-																<SidebarMenuButton
-																	className="text-muted-foreground hover:text-foreground group-has-data-[sidebar=menu-action]/menu-item:pr-16"
-																	isActive={
-																		urlSessionId === session.id
-																	}
-																	onClick={() => {
-																		navigate(
-																			`/chat/${urlAgentId}/${session.id}`,
-																		);
-																		setOpenMobile(false);
-																	}}
-																>
-																	{showSourceIcons && (
-																		<SourceIcon />
-																	)}
-																	<span className="truncate">
-																		{TIMESTAMP_NAME.test(session.config.name ?? '')
-																			? t('chat.session.unnamed')
-																			: session.config.name ||
-																			session.id}
-																	</span>
-																</SidebarMenuButton>
-																{/* Badge and action are mutually exclusive.
+																	<SidebarMenuButton
+																		className="text-muted-foreground hover:text-foreground group-has-data-[sidebar=menu-action]/menu-item:pr-16"
+																		isActive={
+																			urlSessionId ===
+																			session.id
+																		}
+																		onClick={() => {
+																			navigate(
+																				`/chat/${urlAgentId}/${session.id}`,
+																			);
+																			setOpenMobile(false);
+																		}}
+																	>
+																		{showSourceIcons && (
+																			<SourceIcon />
+																		)}
+																		<span className="truncate">
+																			{TIMESTAMP_NAME.test(
+																				session.config
+																					.name ?? '',
+																			)
+																				? t(
+																						'chat.session.unnamed',
+																					)
+																				: session.config
+																						.name ||
+																					session.id}
+																		</span>
+																	</SidebarMenuButton>
+																	{/* Badge and action are mutually exclusive.
 															    Keyboard focus reveals the action, plain
 															    focus-within does not — otherwise clicking
 															    the row would pin it open. */}
-																<SidebarMenuBadge className="max-md:hidden group-hover/menu-item:hidden group-has-focus-visible/menu-item:hidden group-has-data-[state=open]/menu-item:hidden text-text-tertiary! font-mono">
-																	{format(
-																		recordDate(
-																			view.session.created_at,
-																		),
-																		'HH:mm',
-																	)}
-																</SidebarMenuBadge>
-																<DropdownMenu>
-																	<DropdownMenuTrigger asChild>
-																		<SidebarMenuAction
-																			aria-label={t(
-																				'session-menu.actions',
-																			)}
-																			className="md:opacity-0 group-hover/menu-item:opacity-100 group-has-focus-visible/menu-item:opacity-100 aria-expanded:opacity-100 peer-data-active/menu-button:text-sidebar-accent-foreground"
+																	<SidebarMenuBadge className="max-md:hidden group-hover/menu-item:hidden group-has-focus-visible/menu-item:hidden group-has-data-[state=open]/menu-item:hidden text-text-tertiary! font-mono">
+																		{format(
+																			recordDate(
+																				view.session
+																					.created_at,
+																			),
+																			'HH:mm',
+																		)}
+																	</SidebarMenuBadge>
+																	<DropdownMenu>
+																		<DropdownMenuTrigger
+																			asChild
 																		>
-																			<Ellipsis />
-																		</SidebarMenuAction>
-																	</DropdownMenuTrigger>
-																	<DropdownMenuContent
-																		className="w-auto"
-																		side="right"
-																		align="start"
+																			<SidebarMenuAction
+																				aria-label={t(
+																					'session-menu.actions',
+																				)}
+																				className="md:opacity-0 group-hover/menu-item:opacity-100 group-has-focus-visible/menu-item:opacity-100 aria-expanded:opacity-100 peer-data-active/menu-button:text-sidebar-accent-foreground"
+																			>
+																				<Ellipsis />
+																			</SidebarMenuAction>
+																		</DropdownMenuTrigger>
+																		<DropdownMenuContent
+																			className="w-auto"
+																			side="right"
+																			align="start"
+																		>
+																			<DropdownMenuItem
+																				onClick={() => {
+																					setRenameSession(
+																						session,
+																					);
+																					setRenameOpen(
+																						true,
+																					);
+																				}}
+																			>
+																				<Pencil />
+																				{t(
+																					'session-menu.rename',
+																				)}
+																			</DropdownMenuItem>
+																			<DropdownMenuItem
+																				variant="destructive"
+																				onClick={() =>
+																					requestDeleteSession(
+																						session,
+																					)
+																				}
+																			>
+																				<Trash2 />
+																				{t(
+																					'session-menu.delete',
+																				)}
+																			</DropdownMenuItem>
+																		</DropdownMenuContent>
+																	</DropdownMenu>
+																</SidebarMenuItem>
+															);
+														})}
+													</SidebarMenu>
+												</SidebarGroupContent>
+											</SidebarGroup>
+										)}
+										{earlierSessions.length > 0 && (
+											<SidebarGroup>
+												<SidebarGroupLabel>
+													{t('chat.session.earlier')}
+												</SidebarGroupLabel>
+												<SidebarGroupContent>
+													<SidebarMenu>
+														{earlierSessions.map((view) => {
+															const session = view.session;
+															const SourceIcon =
+																SOURCE_ICON[session.origin.type] ??
+																BotMessageSquare;
+															return (
+																<SidebarMenuItem key={session.id}>
+																	<SidebarMenuButton
+																		className="text-muted-foreground hover:text-foreground group-has-data-[sidebar=menu-action]/menu-item:pr-16"
+																		isActive={
+																			urlSessionId ===
+																			session.id
+																		}
+																		onClick={() => {
+																			navigate(
+																				`/chat/${urlAgentId}/${session.id}`,
+																			);
+																			setOpenMobile(false);
+																		}}
 																	>
-																		<DropdownMenuItem
-																			onClick={() => {
-																				setRenameSession(
-																					session,
-																				);
-																				setRenameOpen(true);
-																			}}
+																		{showSourceIcons && (
+																			<SourceIcon />
+																		)}
+																		<span className="truncate">
+																			{TIMESTAMP_NAME.test(
+																				session.config
+																					.name ?? '',
+																			)
+																				? t(
+																						'chat.session.unnamed',
+																					)
+																				: session.config
+																						.name ||
+																					session.id}
+																		</span>
+																	</SidebarMenuButton>
+																	<SidebarMenuBadge className="max-md:hidden group-hover/menu-item:hidden group-has-focus-visible/menu-item:hidden group-has-data-[state=open]/menu-item:hidden text-text-tertiary! font-mono">
+																		{format(
+																			recordDate(
+																				view.session
+																					.created_at,
+																			),
+																			'MMM dd',
+																		)}
+																	</SidebarMenuBadge>
+																	<DropdownMenu>
+																		<DropdownMenuTrigger
+																			asChild
 																		>
-																			<Pencil />
-																			{t(
-																				'session-menu.rename',
-																			)}
-																		</DropdownMenuItem>
-																		<DropdownMenuItem
-																			variant="destructive"
-																			onClick={() =>
-																				requestDeleteSession(
-																					session,
-																				)
-																			}
+																			<SidebarMenuAction
+																				aria-label={t(
+																					'session-menu.actions',
+																				)}
+																				className="md:opacity-0 group-hover/menu-item:opacity-100 group-has-focus-visible/menu-item:opacity-100 aria-expanded:opacity-100 peer-data-active/menu-button:text-sidebar-accent-foreground"
+																			>
+																				<Ellipsis />
+																			</SidebarMenuAction>
+																		</DropdownMenuTrigger>
+																		<DropdownMenuContent
+																			className="w-auto"
+																			side="right"
+																			align="start"
 																		>
-																			<Trash2 />
-																			{t(
-																				'session-menu.delete',
-																			)}
-																		</DropdownMenuItem>
-																	</DropdownMenuContent>
-																</DropdownMenu>
-															</SidebarMenuItem>
-														);
-													})}
-												</SidebarMenu>
-											</SidebarGroupContent>
-										</SidebarGroup>
-										<SidebarGroup>
-											<SidebarGroupLabel>
-												{t('chat.session.earlier')}
-											</SidebarGroupLabel>
-											<SidebarGroupContent>
-												<SidebarMenu>
-													{earlierSessions.map((view) => {
-														const session = view.session;
-														const SourceIcon =
-															SOURCE_ICON[session.origin.type] ??
-															BotMessageSquare;
-														return (
-															<SidebarMenuItem key={session.id}>
-																<SidebarMenuButton
-																	className="text-muted-foreground hover:text-foreground group-has-data-[sidebar=menu-action]/menu-item:pr-16"
-																	isActive={
-																		urlSessionId === session.id
-																	}
-																	onClick={() => {
-																		navigate(
-																			`/chat/${urlAgentId}/${session.id}`,
-																		);
-																		setOpenMobile(false);
-																	}}
-																>
-																	{showSourceIcons && (
-																		<SourceIcon />
-																	)}
-																	<span className="truncate">
-																		{TIMESTAMP_NAME.test(session.config.name ?? '')
-																			? t('chat.session.unnamed')
-																			: session.config.name ||
-																			session.id}
-																	</span>
-																</SidebarMenuButton>
-																<SidebarMenuBadge className="max-md:hidden group-hover/menu-item:hidden group-has-focus-visible/menu-item:hidden group-has-data-[state=open]/menu-item:hidden text-text-tertiary! font-mono">
-																	{format(
-																		recordDate(
-																			view.session.created_at,
-																		),
-																		'MMM dd',
-																	)}
-																</SidebarMenuBadge>
-																<DropdownMenu>
-																	<DropdownMenuTrigger asChild>
-																		<SidebarMenuAction
-																			aria-label={t(
-																				'session-menu.actions',
-																			)}
-																			className="md:opacity-0 group-hover/menu-item:opacity-100 group-has-focus-visible/menu-item:opacity-100 aria-expanded:opacity-100 peer-data-active/menu-button:text-sidebar-accent-foreground"
-																		>
-																			<Ellipsis />
-																		</SidebarMenuAction>
-																	</DropdownMenuTrigger>
-																	<DropdownMenuContent
-																		className="w-auto"
-																		side="right"
-																		align="start"
-																	>
-																		<DropdownMenuItem
-																			onClick={() => {
-																				setRenameSession(
-																					session,
-																				);
-																				setRenameOpen(true);
-																			}}
-																		>
-																			<Pencil />
-																			{t(
-																				'session-menu.rename',
-																			)}
-																		</DropdownMenuItem>
-																		<DropdownMenuItem
-																			variant="destructive"
-																			onClick={() =>
-																				requestDeleteSession(
-																					session,
-																				)
-																			}
-																		>
-																			<Trash2 />
-																			{t(
-																				'session-menu.delete',
-																			)}
-																		</DropdownMenuItem>
-																	</DropdownMenuContent>
-																</DropdownMenu>
-															</SidebarMenuItem>
-														);
-													})}
-												</SidebarMenu>
-											</SidebarGroupContent>
-										</SidebarGroup>
+																			<DropdownMenuItem
+																				onClick={() => {
+																					setRenameSession(
+																						session,
+																					);
+																					setRenameOpen(
+																						true,
+																					);
+																				}}
+																			>
+																				<Pencil />
+																				{t(
+																					'session-menu.rename',
+																				)}
+																			</DropdownMenuItem>
+																			<DropdownMenuItem
+																				variant="destructive"
+																				onClick={() =>
+																					requestDeleteSession(
+																						session,
+																					)
+																				}
+																			>
+																				<Trash2 />
+																				{t(
+																					'session-menu.delete',
+																				)}
+																			</DropdownMenuItem>
+																		</DropdownMenuContent>
+																	</DropdownMenu>
+																</SidebarMenuItem>
+															);
+														})}
+													</SidebarMenu>
+												</SidebarGroupContent>
+											</SidebarGroup>
+										)}
 									</>
 								)}
 							</div>
@@ -583,16 +702,35 @@ const ChatPageInner = () => {
 						</button>
 					</p>
 				)}
+				{effectiveSessionId && effectiveAgentId && !currentView?.team && (
+					<Invite
+						key={'invite-' + effectiveSessionId}
+						agent={effectiveAgentId}
+						session={effectiveSessionId}
+						agents={agents}
+					/>
+				)}
 				<ChatViewport
 					key={effectiveSessionId ?? effectiveAgentId}
 					agentId={effectiveAgentId}
 					sessionId={effectiveSessionId}
-					assistant={!!effectiveAgentId && effectiveAgentId === assistant.data?.agent_id}
+					assistant={
+						!!effectiveAgentId &&
+						!focusedMember &&
+						(!currentView?.team ||
+							currentView.team.team.session_id === effectiveSessionId) &&
+						(effectiveAgentId === assistant.data?.agent_id ||
+							(!!capabilities.data?.role_delegation &&
+								!!personalAgent &&
+								selectedAgent?.user_id === personalAgent.user_id))
+					}
 					assistantLoading={
 						capabilities.isPending ||
-						(!!capabilities.data?.assistant_chat && !assistant.data)
+						(!!capabilities.data?.assistant_chat &&
+							(!assistant.data || !personalAgent || !selectedAgent))
 					}
 					onSessionsChanged={refetchSessions}
+					inbox={<RunInbox sessionId={effectiveSessionId} agents={agents} />}
 				/>
 			</div>
 			{selectedAgent && (
@@ -657,7 +795,7 @@ const ChatPageInner = () => {
 
 export const ChatPage = () => (
 	<AudioProvider>
-		<SidebarProvider defaultOpen>
+		<SidebarProvider defaultOpen className="h-full min-h-0">
 			<ChatPageInner />
 		</SidebarProvider>
 	</AudioProvider>

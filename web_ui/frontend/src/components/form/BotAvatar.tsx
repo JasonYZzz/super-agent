@@ -22,7 +22,10 @@ export function BotAvatar({
 	const [failed, setFailed] = useState('');
 	const id = library?.choices[agent] ?? fallback;
 	if (!enabled) return legacyIcon ?? null;
-	if (failed === id || (library && !library.catalog.some((item) => item.id === id)))
+	if (
+		failed === id ||
+		(library && id !== defaultAvatar && !library.catalog.some((item) => item.id === id))
+	)
 		return (
 			<span
 				aria-hidden="true"

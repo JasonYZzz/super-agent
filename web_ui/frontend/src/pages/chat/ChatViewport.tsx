@@ -3,20 +3,20 @@ import type { PermissionContext } from '@agentscope-ai/agentscope/permission';
 import type { TaskContext } from '@agentscope-ai/agentscope/state';
 import {
 	Activity,
+	FolderOpen,
 	BookText,
 	BrainCircuit,
-	ChevronDown,
 	Database,
 	ListTodo,
 	MessageSquare,
 	PanelRight,
 	RefreshCw,
-	Settings2,
 	ShieldCheck,
 	UsersRound,
 	X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import type {
@@ -29,11 +29,11 @@ import type {
 	UpdateSessionRequest,
 } from '@/api';
 import { asrApi, sessionApi } from '@/api';
-import { assistantScope, runApi } from '@/api/runs';
+import { assistantClientTools, assistantScope, runApi } from '@/api/runs';
 import MCPSvg from '@/assets/images/mcp.svg?react';
 import { ChatContent } from '@/components/chat/ChatContent.tsx';
 import { SubagentHitlCard } from '@/components/chat/SubagentHitlCard';
-import { CreateCredentialDialog } from '@/components/dialog/CreateCredentialDialog';
+import { SettingsDialog } from '@/components/dialog/SettingsDialog';
 import { BackgroundTasksPanel } from '@/components/panel/BackgroundTasksPanel';
 import { KnowledgeBasePanel } from '@/components/panel/KnowledgeBasePanel';
 import { McpPanel } from '@/components/panel/McpPanel';
@@ -45,18 +45,13 @@ import { TaskPanel } from '@/components/panel/TaskPanel';
 import { TeamPanel } from '@/components/panel/TeamPanel';
 import { KnowledgeBaseParametersPopover } from '@/components/popover/KnowledgeBaseParametersPopover';
 import { ModelParametersPopover } from '@/components/popover/ModelParametersPopover';
+import { ProjectPanel } from '@/components/projects/ProjectPanel';
+import { ProjectSwitcher } from '@/components/projects/Projects';
 import { LlmSelect } from '@/components/select/LlmSelect';
 import { PermissionModeSelect } from '@/components/select/PermissionModeSelect.tsx';
 import { RealtimeModelSelect } from '@/components/select/RealtimeModelSelect';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-	DropdownMenu,
-	DropdownMenuCheckboxItem,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import {
 	ResizableHandle,
 	ResizablePanel,
@@ -65,6 +60,7 @@ import {
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { SettingsContext } from '@/context/SettingsContext';
 import { useAssistantTurns } from '@/hooks/useAssistantTurns';
 import { useAvailableASRModels } from '@/hooks/useAvailableASRModels';
 import { findChatModelCard, useAvailableModels } from '@/hooks/useAvailableModels';
@@ -74,12 +70,14 @@ import { useHarnessCapabilities } from '@/hooks/useHarnessCapabilities';
 import { useKnowledgeBaseMiddlewareSchema } from '@/hooks/useKnowledgeBaseMiddlewareSchema';
 import { useKnowledgeBases } from '@/hooks/useKnowledgeBases';
 import { useMessages } from '@/hooks/useMessages';
+import { groupOutputs, useOutputs } from '@/hooks/useProjects';
 import { useRealtimeVoice } from '@/hooks/useRealtimeVoice';
 import { useSessions } from '@/hooks/useSessions';
 import { useWorkspace } from '@/hooks/useWorkspace.ts';
 import { useWorkspaceStatus } from '@/hooks/useWorkspaceStatus';
 import { useTranslation } from '@/i18n/useI18n';
 import { prepareChatFile } from '@/lib/chat-attachments';
+import { officeExtensions } from '@/lib/document-preview';
 import { getPendingHitlCalls } from '@/lib/pendingToolCalls';
 
 const REALTIME_EXCLUDED_ENUM_VALUES: Record<string, unknown[]> = {
@@ -107,6 +105,12 @@ interface ChatViewportProps {
 	 * refetch too; passing this callback wires that signal up.
 	 */
 	onSessionsChanged?: () => void;
+	/**
+	 * Owner-wide reminders for unfinished runs in other sessions. Rendered here
+	 * but owned above, because this viewport remounts per session and would
+	 * otherwise forget what it had already announced.
+	 */
+	inbox?: React.ReactNode;
 }
 
 /** Maximum number of panels stacked in a single dock column. */
@@ -118,6 +122,7 @@ const PANEL_LAYOUT_KEY = 'chat_panel_layout';
 // Typed as a full Record so adding a PanelKey without listing it here
 // is a compile error rather than a silently unrestorable panel.
 const KNOWN_PANELS: Record<PanelKey, true> = {
+	outputs: true,
 	plan: true,
 	mcp: true,
 	skill: true,
@@ -207,15 +212,12 @@ export function ChatViewport({
 	assistant,
 	assistantLoading,
 	onSessionsChanged,
+	inbox,
 }: ChatViewportProps) {
 	const { t } = useTranslation();
 	const capabilities = useHarnessCapabilities();
-	const [teamSession, setTeamSession] = useState<string | null>(null);
+	const navigate = useNavigate();
 	const conversation = useAssistantTurns(agentId, sessionId, !!capabilities.data?.assistant_chat);
-	const modeKey = JSON.stringify(['assistant-standard', ...assistantScope(), agentId, sessionId]);
-	const [standardChat, setStandardChat] = useState(
-		() => localStorage.getItem(modeKey) === 'true',
-	);
 	const workspaceModeKey = JSON.stringify(['chat-workspace-mode', ...assistantScope()]);
 	const [workspaceMode, setWorkspaceMode] = useState<'chat' | 'workspace'>(
 		() => (localStorage.getItem(workspaceModeKey) as 'chat' | 'workspace') || 'chat',
@@ -225,11 +227,9 @@ export function ChatViewport({
 		localStorage.setItem(workspaceModeKey, workspaceMode);
 	}, [workspaceModeKey, workspaceMode]);
 	const draftFiles = useRef(new WeakMap<ContentBlock, File>());
-	const durableChat =
-		assistant &&
-		(!!conversation.active || (!standardChat && capabilities.data?.core_runs !== false));
-	const teamSelected =
-		!!sessionId && sessionId === teamSession && !!capabilities.data?.team_runs && durableChat;
+	// A paused service must still allow input to an already accepted conversation.
+	const assistantTurnsEnabled =
+		assistant && (!!conversation.active || capabilities.data?.core_runs === true);
 	const review = (conversation.active ?? conversation.turns[0])?.team;
 	const knowledgeDisabled = capabilities.data?.knowledge_base_enabled === false;
 	const { sessions, refetch: refetchSessions } = useSessions(agentId);
@@ -249,7 +249,6 @@ export function ChatViewport({
 	const [selectedKnowledgeConfig, setSelectedKnowledgeConfig] =
 		useState<SessionKnowledgeConfig | null>(null);
 	const [selectedPermissionMode, setSelectedPermissionMode] = useState<string>('default');
-	const [credentialOpen, setCredentialOpen] = useState(false);
 	const [tasksContext, setTasksContext] = useState<TaskContext | null>(null);
 	const [permissionContext, setPermissionContext] = useState<PermissionContext | null>(null);
 	const [configPending, setConfigPending] = useState(false);
@@ -259,9 +258,9 @@ export function ChatViewport({
 	const [panelLayout, setPanelLayout] = useState<PanelKey[][]>(loadPanelLayout);
 	const viewportRef = useRef<HTMLElement>(null);
 	const [panelsInSheet, setPanelsInSheet] = useState(false);
-	const [showAdvancedTools, setShowAdvancedTools] = useState(false);
+	const { setOpen: setSettingsOpen, openTab } = useContext(SettingsContext);
 	// Dismissing the narrow-screen overlay must preserve the desktop layout.
-	const [sheetOpen, setSheetOpen] = useState(true);
+	const [sheetOpen, setSheetOpen] = useState(false);
 	const [selectedSheetPanel, setSelectedSheetPanel] = useState<PanelKey | null>(null);
 
 	useEffect(() => {
@@ -283,11 +282,17 @@ export function ChatViewport({
 		};
 	}, []);
 
-	const availableLayout = capabilities.data?.agentic_memory
+	const baseLayout = capabilities.data?.agentic_memory
 		? panelLayout
 		: panelLayout
 				.map((column) => column.filter((key) => key !== 'memory'))
 				.filter((column) => column.length);
+	const availableLayout =
+		capabilities.data?.projects && sessionId
+			? baseLayout
+			: baseLayout
+					.map((col) => col.filter((k) => k !== 'outputs'))
+					.filter((col) => col.length);
 	const dockLayout = panelsInSheet ? [] : availableLayout;
 	const sheetPanelKeys = availableLayout.flat();
 	const activeSheetPanel =
@@ -317,7 +322,7 @@ export function ChatViewport({
 			setPanelLayout((layout) => openPanelInLayout(layout, 'team'));
 		}
 		onSessionsChanged?.();
-	}, [refetchSessions, sessionId, onSessionsChanged]);
+	}, [refetchSessions, sessionId, onSessionsChanged, setPanelLayout]);
 
 	// Auto-naming replaced the session's placeholder name. The outer
 	// page shares this cached list whenever both are looking at the same
@@ -348,7 +353,7 @@ export function ChatViewport({
 				setPermissionContext(value.permission_context as PermissionContext);
 			}
 		},
-		[sessionId],
+		[sessionId, setPanelLayout],
 	);
 
 	const realtimeVoice = useRealtimeVoice(agentId, sessionId);
@@ -397,18 +402,24 @@ export function ChatViewport({
 	const { schema: kbMiddlewareSchema } = useKnowledgeBaseMiddlewareSchema();
 
 	// Toggle a panel open/closed from the top-bar buttons.
-	const togglePanel = useCallback((key: PanelKey) => {
-		setPanelLayout((layout) =>
-			layout.some((column) => column.includes(key))
-				? closePanelInLayout(layout, key)
-				: openPanelInLayout(layout, key),
-		);
-	}, []);
+	const togglePanel = useCallback(
+		(key: PanelKey) => {
+			setPanelLayout((layout) =>
+				layout.some((column) => column.includes(key))
+					? closePanelInLayout(layout, key)
+					: openPanelInLayout(layout, key),
+			);
+		},
+		[setPanelLayout],
+	);
 
 	// Close a panel (driven by the panel's own close button).
-	const closePanel = useCallback((key: PanelKey) => {
-		setPanelLayout((layout) => closePanelInLayout(layout, key));
-	}, []);
+	const closePanel = useCallback(
+		(key: PanelKey) => {
+			setPanelLayout((layout) => closePanelInLayout(layout, key));
+		},
+		[setPanelLayout],
+	);
 
 	const isPanelOpen = useCallback(
 		(key: PanelKey) => panelLayout.some((column) => column.includes(key)),
@@ -489,6 +500,13 @@ export function ChatViewport({
 	// eagerly on first render, so a later `const` would still be in
 	// the temporal dead zone.
 	const view = sessions.find((v) => v.session.id === sessionId) ?? null;
+	const inventory = useOutputs(
+		agentId,
+		sessionId,
+		true,
+		!!view && (msgs.length > 0 || conversation.turns.length > 0),
+	);
+	const documentCount = groupOutputs(inventory.data?.files ?? []).length;
 
 	const { status: workspaceStatus, refetch: refetchWorkspaceStatus } = useWorkspaceStatus(
 		agentId,
@@ -512,6 +530,14 @@ export function ChatViewport({
 	// dock itself stays free of any data dependency.
 	const panels = useMemo<Record<PanelKey, PanelDescriptor>>(
 		() => ({
+			outputs: {
+				title: t('projects.panel'),
+				icon: <FolderOpen className="size-4" />,
+				content:
+					agentId && sessionId ? (
+						<ProjectPanel key={sessionId} agent={agentId} session={sessionId} />
+					) : null,
+			},
 			background: {
 				title: (
 					<span className="flex items-center gap-2">
@@ -818,42 +844,25 @@ export function ChatViewport({
 		setPermissionContext((state?.permission_context as PermissionContext) ?? null);
 	}, [view]);
 
-	// Sync selectedModel + selectedFallbackModel from the session
-	// record. If the session has no model configured yet, auto-pick
-	// the first available one and persist it back so subsequent
-	// reasoning has a model to call.
-	//
-	// Important: skip while `view` is still loading. Otherwise the
-	// in-flight window between "agentId changed" and "useSessions
-	// returned the new list" looks like "session has no model" and
-	// we would racily auto-select + persist the first available
-	// model, clobbering whatever the user had configured.
+	// Only show a model as active after it has been saved to the session. A catalog
+	// refresh may rerun this effect while the first automatic selection is in flight.
+	const seededModelRef = useRef('');
 	useEffect(() => {
 		if (!view) return;
 		const sessionModel = view.session.config.chat_model_config;
-
-		if (sessionModel) {
-			setSelectedModel(sessionModel);
-		} else {
-			const firstModel = getFirstAvailableModel();
-			if (firstModel) {
-				setSelectedModel(firstModel);
-				if (sessionId && agentId) {
-					// `silent` because the user did not ask for this write —
-					// surfacing a toast for a revoked credential or a network
-					// blip they never triggered is pure noise.
-					sessionApi
-						.update(
-							sessionId,
-							agentId,
-							{ chat_model_config: firstModel },
-							{ silent: true },
-						)
-						.then(() => refetchSessions())
-						.catch(() => {});
-				}
-			} else {
-				setSelectedModel(null);
+		setSelectedModel(sessionModel ?? null);
+		if (sessionModel) seededModelRef.current = '';
+		else if (sessionId && agentId && !configPending) {
+			const first = getFirstAvailableModel();
+			const key = JSON.stringify([sessionId, first]);
+			if (first && seededModelRef.current !== key) {
+				seededModelRef.current = key;
+				setConfigPending(true);
+				void sessionApi
+					.update(sessionId, agentId, { chat_model_config: first }, { silent: true })
+					.then(() => refetchSessions())
+					.catch(() => {})
+					.finally(() => setConfigPending(false));
 			}
 		}
 
@@ -862,7 +871,7 @@ export function ChatViewport({
 		setSelectedASRModel(view.session.config.asr_model_config ?? null);
 		setSelectedRealtimeModel(view.session.config.realtime_model_config ?? null);
 		setSelectedKnowledgeConfig(view.session.config.knowledge_config ?? null);
-	}, [view, getFirstAvailableModel, sessionId, agentId, refetchSessions]);
+	}, [view, getFirstAvailableModel, sessionId, agentId, refetchSessions, configPending]);
 
 	// Sync selectedPermissionMode when the session changes. Same
 	// loading-window guard as above — don't reset the displayed mode
@@ -985,6 +994,18 @@ export function ChatViewport({
 		await patchConfig({ permission_mode: mode }, () => setSelectedPermissionMode(mode));
 	};
 
+	// A message sent to an open delegation changes its instructions and can discard a
+	// finished draft, so the composer says what typing does before the user types.
+	const activeRun = conversation.active;
+	// While a delegation waits on its receipts or settles a cancel, messages are refused.
+	const accepting = ['queued', 'running', 'waiting_user'].includes(activeRun?.state ?? '');
+	const teamHint =
+		activeRun?.team && accepting
+			? activeRun.reason === 'team_approval'
+				? 'teamReview.approveHint'
+				: 'teamReview.reviseHint'
+			: null;
+
 	return (
 		<>
 			<main ref={viewportRef} className="flex size-full min-w-0">
@@ -995,17 +1016,17 @@ export function ChatViewport({
 					>
 						<div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-x-hidden">
 							<div className="flex flex-col gap-2">
-								<div className="flex min-h-14 flex-row items-center gap-x-2 justify-between border-b border-border/60 px-3 sm:px-5">
+								<div className="@container flex min-h-14 flex-row items-center gap-x-1 justify-between border-b border-border/60 px-2 sm:px-4">
 									<div
 										className={
 											panelsInSheet
-												? 'flex min-w-0 max-w-24 items-center gap-x-1'
+												? 'flex min-w-0 flex-1 items-center gap-x-1'
 												: 'flex min-w-0 flex-row items-center gap-x-1'
 										}
 									>
 										<SidebarTrigger className="md:hidden" />
-										{/* The open session, named opposite its own
-										    settings. The sidebar is the only other
+										<ProjectSwitcher agent={agentId} session={sessionId} />
+										{/* The open session. The sidebar is the only other
 										    place the name appears, and it collapses
 										    on mobile — so on a narrow screen this is
 										    the only thing saying which conversation
@@ -1017,33 +1038,65 @@ export function ChatViewport({
 										    and a date is worse than no title at all.
 										    The first reply replaces that with a real
 										    one. */}
-										{msgs.length > 0 && (
-											<span
-												className="truncate px-2 text-sm text-muted-foreground"
-												title={view?.session.config.name}
+										{view?.team ? (
+											<Button
+												variant="ghost"
+												size="sm"
+												className="min-w-0"
+												onClick={() => {
+													setWorkspaceMode('workspace');
+													setPanelLayout((layout) =>
+														openPanelInLayout(layout, 'team'),
+													);
+													if (panelsInSheet) {
+														setSelectedSheetPanel('team');
+														setSheetOpen(true);
+													}
+												}}
 											>
-												{view?.session.config.name}
-											</span>
+												<UsersRound />
+												<span className="truncate">
+													{view.team.team.data.name}
+												</span>
+											</Button>
+										) : (
+											msgs.length > 0 && (
+												<span
+													className="hidden @2xl:block truncate px-2 text-sm text-muted-foreground"
+													title={view?.session.config.name}
+												>
+													{view?.session.config.name}
+												</span>
+											)
 										)}
 									</div>
-									<div className="flex shrink-0 items-center gap-1">
-										<Button
-											variant="ghost"
-											size="icon-sm"
-											aria-label={
-												showAdvancedTools || isWorkspace
-													? t('chat.hideAdvancedTools')
-													: t('chat.showAdvancedTools')
-											}
-											tooltip={
-												showAdvancedTools || isWorkspace
-													? t('chat.hideAdvancedTools')
-													: t('chat.showAdvancedTools')
-											}
-											onClick={() => setShowAdvancedTools((v) => !v)}
-										>
-											<Settings2 />
-										</Button>
+									<div className="flex shrink-0 items-center gap-0.5 @max-xl:[&_button]:px-2">
+										{capabilities.data?.projects && sessionId && (
+											<Button
+												variant={
+													isPanelOpen('outputs') ? 'secondary' : 'ghost'
+												}
+												size="sm"
+												aria-label={t('projects.panel')}
+												tooltip={t('projects.panel')}
+												aria-pressed={isPanelOpen('outputs')}
+												onClick={() => {
+													if (panelsInSheet) {
+														setPanelLayout((layout) =>
+															openPanelInLayout(layout, 'outputs'),
+														);
+														setSelectedSheetPanel('outputs');
+														setSheetOpen(true);
+													} else togglePanel('outputs');
+												}}
+											>
+												<FolderOpen />
+												<span className="hidden @2xl:inline">
+													{t('projects.outputs')} {documentCount || ''}
+												</span>
+											</Button>
+										)}
+										{inbox}
 										<Button
 											variant={isWorkspace ? 'secondary' : 'ghost'}
 											size="sm"
@@ -1053,7 +1106,7 @@ export function ChatViewport({
 											}
 										>
 											{isWorkspace ? <MessageSquare /> : <PanelRight />}
-											<span className="hidden sm:inline">
+											<span className="sr-only @xl:not-sr-only">
 												{isWorkspace
 													? t('chat.chatMode')
 													: t('chat.workspaceMode')}
@@ -1061,144 +1114,6 @@ export function ChatViewport({
 										</Button>
 									</div>
 								</div>
-								{(isWorkspace || showAdvancedTools) && (
-									<div className="flex flex-wrap items-center justify-end gap-1 border-b border-border px-3 py-2 sm:px-5">
-										<RealtimeModelSelect
-											value={selectedRealtimeModel}
-											onChange={handleRealtimeModelChange}
-											onAddCredential={() => setCredentialOpen(true)}
-											disabled={configPending || voiceBusy}
-											className="text-muted-foreground hover:text-foreground"
-										/>
-										<ModelParametersPopover
-											selectedModel={selectedRealtimeModel}
-											modelCard={selectedRealtimeModelCard}
-											onChange={handleRealtimeParametersChange}
-											idPrefix="realtime"
-											triggerLabel={t('realtime.parameters')}
-											disabled={configPending || voiceBusy}
-											hideArrayParameters
-											excludedEnumValues={REALTIME_EXCLUDED_ENUM_VALUES}
-										/>
-										<ModelParametersPopover
-											selectedModel={selectedModel}
-											modelCard={selectedModelCard}
-											onChange={handleParametersChange}
-											selectedFallbackModel={selectedFallbackModel}
-											onFallbackChange={handleFallbackChange}
-											selectedTTSModel={selectedTTSModel}
-											onTTSChange={handleTTSChange}
-											selectedASRModel={selectedASRModel}
-											onASRChange={handleASRChange}
-											disabled={configPending || voiceBusy}
-										/>
-
-										<DropdownMenu>
-											<DropdownMenuTrigger asChild>
-												<Button
-													variant="ghost"
-													size="sm"
-													className="gap-1 px-2"
-													aria-label={t('memory.panels')}
-												>
-													<PanelRight />
-													<ChevronDown className="size-3 text-muted-foreground" />
-												</Button>
-											</DropdownMenuTrigger>
-											<DropdownMenuContent align="end" className="w-auto">
-												{assistant &&
-													capabilities.data?.core_runs !== false && (
-														<DropdownMenuCheckboxItem
-															checked={durableChat}
-															disabled={
-																!!conversation.active ||
-																phase !== 'idle' ||
-																queuedCount > 0 ||
-																voiceBusy
-															}
-															onCheckedChange={(checked) => {
-																setStandardChat(!checked);
-																localStorage.setItem(
-																	modeKey,
-																	String(!checked),
-																);
-															}}
-														>
-															{t('memory.durableChat')}
-														</DropdownMenuCheckboxItem>
-													)}
-												{assistant &&
-													durableChat &&
-													capabilities.data?.team_runs && (
-														<DropdownMenuCheckboxItem
-															checked={
-																conversation.active
-																	? !!conversation.active.team
-																	: teamSession === sessionId
-															}
-															disabled={!!conversation.active}
-															onCheckedChange={(checked) =>
-																setTeamSession(
-																	checked ? sessionId : null,
-																)
-															}
-														>
-															{t('teamReview.mode')}
-														</DropdownMenuCheckboxItem>
-													)}
-												{(
-													[
-														['background', t('panel.background.title')],
-														['plan', t('panel.plan.title')],
-														['mcp', 'MCP'],
-														['skill', t('panel.skill.title')],
-														['permission', t('panel.permission.title')],
-														['knowledge', t('panel.knowledge.title')],
-														['memory', t('memory.title')],
-														['team', t('common.team')],
-													] satisfies [PanelKey, string][]
-												)
-													.filter(
-														([key]) =>
-															key !== 'memory' ||
-															capabilities.data?.agentic_memory,
-													)
-													.map(([key, title]) =>
-														panelsInSheet ? (
-															<DropdownMenuItem
-																key={key}
-																onSelect={() => {
-																	setPanelLayout((layout) =>
-																		openPanelInLayout(
-																			layout,
-																			key,
-																		),
-																	);
-																	setSelectedSheetPanel(key);
-																	setSheetOpen(true);
-																}}
-															>
-																{panels[key].icon}
-																{title}
-															</DropdownMenuItem>
-														) : (
-															<DropdownMenuCheckboxItem
-																key={key}
-																checked={isPanelOpen(key)}
-																onCheckedChange={() =>
-																	togglePanel(key)
-																}
-																onSelect={(e) => e.preventDefault()}
-															>
-																{panels[key].icon}
-																{title}
-															</DropdownMenuCheckboxItem>
-														),
-													)}
-											</DropdownMenuContent>
-										</DropdownMenu>
-									</div>
-								)}
 							</div>
 							{realtimeUsesSessionChat && (
 								<div
@@ -1219,15 +1134,58 @@ export function ChatViewport({
 							)}
 							<div className="flex flex-1 justify-center min-h-0 overflow-hidden relative [--chat-content-w:48rem]">
 								<ChatContent
+									onEdit={
+										capabilities.data?.message_edits &&
+										assistantTurnsEnabled &&
+										agentId &&
+										sessionId &&
+										view &&
+										!view.team &&
+										!activeRun &&
+										!conversation.error &&
+										!queuedCount &&
+										!voiceBusy &&
+										phase === 'idle'
+											? async (target) => {
+													const next = await runApi.edit({
+														...assistantClientTools(agentId, sessionId),
+														...target,
+														agent_id: agentId,
+														session_id: sessionId,
+													});
+													await refetchSessions();
+													onSessionsChanged?.();
+													navigate(
+														`/chat/${next.agent_id}/${next.session_id}`,
+													);
+												}
+											: undefined
+									}
+									onPptSend={
+										assistant &&
+										!view?.team &&
+										!conversation.active &&
+										capabilities.data?.core_runs &&
+										capabilities.data.plugins?.includes('ppt-master')
+											? (blocks, style) =>
+													conversation.send(
+														blocks,
+														draftFiles.current,
+														modelInputTypes,
+														style,
+													)
+											: undefined
+									}
+									teamMode={!!conversation.active?.team}
 									modelControl={
 										<LlmSelect
 											id="tour-llm-select"
 											side="top"
-											variant="ghost"
-											className="min-w-0 max-w-36 rounded-full bg-muted/60 px-2 text-xs hover:bg-muted sm:max-w-52"
+											plainTrigger
+											className="max-w-32 text-xs sm:max-w-48 sm:text-sm"
 											value={selectedModel}
 											onChange={handleLlmChange}
-											onAddCredential={() => setCredentialOpen(true)}
+											onAddCredential={() => openTab('credentials')}
 											disabled={
 												!view ||
 												configPending ||
@@ -1261,6 +1219,7 @@ export function ChatViewport({
 									workspaceMode={workspaceMode}
 									msgs={msgs}
 									assistantTurns={conversation.turns}
+									assistantTurnsEnabled={assistantTurnsEnabled}
 									onTurnsChanged={() => void conversation.refresh()}
 									turnsDisconnected={conversation.error}
 									loading={messagesLoading}
@@ -1283,22 +1242,22 @@ export function ChatViewport({
 									queuedItems={queuedItems}
 									queueReorderDisabled={queueReorderDisabled}
 									disabled={
+										!view ||
+										configPending ||
 										voiceBusy ||
+										(!!activeRun && !accepting) ||
 										assistantLoading ||
-										(durableChat
-											? conversation.pending
+										(assistantTurnsEnabled
+											? conversation.pending || conversation.error
 											: selectedModel === null)
 									}
 									onSend={
-										durableChat
+										assistantTurnsEnabled
 											? (blocks) =>
 													conversation.send(
 														blocks,
 														draftFiles.current,
 														modelInputTypes,
-														!!sessionId &&
-															sessionId === teamSession &&
-															!!capabilities.data?.team_runs,
 													)
 											: conversation.active
 												? async (blocks) => {
@@ -1394,28 +1353,26 @@ export function ChatViewport({
 													)
 												}
 											/>
-										) : teamSelected && !conversation.active ? (
+										) : teamHint ? (
 											<p className="text-sm text-muted-foreground">
-												{t('teamReview.attachHint')}
+												{t(teamHint)}
 											</p>
 										) : null
 									}
 									allowedInputTypes={
-										teamSelected || conversation.active?.team
-											? ['.csv', 'text/csv']
-											: durableChat
-												? [
-														...new Set([
-															...modelInputTypes,
-															'.txt',
-															'.md',
-															'.csv',
-															'.tsv',
-															'.xlsx',
-															'.json',
-														]),
-													]
-												: modelInputTypes
+										assistantTurnsEnabled
+											? [
+													...new Set([
+														...modelInputTypes,
+														'.txt',
+														'.md',
+														'.csv',
+														'.tsv',
+														...officeExtensions.map((ext) => '.' + ext),
+														'.json',
+													]),
+												]
+											: modelInputTypes
 									}
 									fileProcessor={async (file) => {
 										const block = await prepareChatFile(file);
@@ -1443,7 +1400,7 @@ export function ChatViewport({
 							<SheetTitle className="min-w-0 text-sm">
 								{panels[activeSheetPanel].title}
 							</SheetTitle>
-							<div className="flex shrink-0 items-center gap-1">
+							<div className="flex shrink-0 items-center gap-0.5 @max-xl:[&_button]:px-2">
 								{panels[activeSheetPanel].actions}
 								<SheetClose asChild>
 									<Button
@@ -1461,7 +1418,10 @@ export function ChatViewport({
 							onValueChange={(key) => setSelectedSheetPanel(key as PanelKey)}
 							className="min-h-0 flex-1 gap-3 px-4 pb-4"
 						>
-							<div className="shrink-0 overflow-x-auto">
+							<div
+								className="shrink-0 overflow-x-auto"
+								hidden={sheetPanelKeys.length < 2}
+							>
 								<TabsList>
 									{sheetPanelKeys.map((key) => (
 										<TabsTrigger key={key} value={key}>
@@ -1484,7 +1444,101 @@ export function ChatViewport({
 					</SheetContent>
 				</Sheet>
 			)}
-			<CreateCredentialDialog open={credentialOpen} onOpenChange={setCredentialOpen} />
+			<SettingsDialog
+				models={
+					<>
+						<div className="flex items-center justify-between gap-2 py-4">
+							<span>{t('settings.chatModel')}</span>
+							<div className="flex items-center">
+								<span className="max-w-40 truncate text-sm text-muted-foreground">
+									{selectedModelCard?.label ??
+										selectedModel?.model ??
+										t('llm-select.placeholder')}
+								</span>
+								<ModelParametersPopover
+									selectedModel={selectedModel}
+									modelCard={selectedModelCard}
+									onChange={handleParametersChange}
+									selectedFallbackModel={selectedFallbackModel}
+									onFallbackChange={handleFallbackChange}
+									selectedTTSModel={selectedTTSModel}
+									onTTSChange={handleTTSChange}
+									selectedASRModel={selectedASRModel}
+									onASRChange={handleASRChange}
+									disabled={configPending || voiceBusy}
+								/>
+							</div>
+						</div>
+						<div className="flex items-center justify-between gap-2 py-4">
+							<span>{t('settings.voiceModel')}</span>
+							<div className="flex min-w-0 items-center">
+								<RealtimeModelSelect
+									value={selectedRealtimeModel}
+									onChange={handleRealtimeModelChange}
+									onAddCredential={() => openTab('credentials')}
+									disabled={!view || configPending || voiceBusy}
+									className="text-muted-foreground hover:text-foreground"
+								/>
+								<ModelParametersPopover
+									selectedModel={selectedRealtimeModel}
+									modelCard={selectedRealtimeModelCard}
+									onChange={handleRealtimeParametersChange}
+									idPrefix="realtime"
+									triggerLabel={t('realtime.parameters')}
+									disabled={configPending || voiceBusy}
+									hideArrayParameters
+									excludedEnumValues={REALTIME_EXCLUDED_ENUM_VALUES}
+								/>
+							</div>
+						</div>
+					</>
+				}
+				advanced={
+					<div className="space-y-4 pt-3">
+						<h3 className="text-sm font-medium">{t('memory.panels')}</h3>
+						<div className="grid grid-cols-2 gap-2">
+							{(
+								[
+									['background', t('panel.background.title')],
+									['plan', t('panel.plan.title')],
+									['mcp', 'MCP'],
+									['skill', t('panel.skill.title')],
+									['permission', t('panel.permission.title')],
+									['knowledge', t('panel.knowledge.title')],
+									['memory', t('memory.title')],
+									['team', t('common.team')],
+								] satisfies [PanelKey, string][]
+							)
+								.filter(
+									([key]) =>
+										key !== 'memory' || capabilities.data?.agentic_memory,
+								)
+								.map(([key, title]) => (
+									<Button
+										key={key}
+										size="sm"
+										variant={isPanelOpen(key) ? 'secondary' : 'outline'}
+										className="justify-start"
+										aria-pressed={isPanelOpen(key)}
+										onClick={() => {
+											if (panelsInSheet) {
+												setPanelLayout((layout) =>
+													openPanelInLayout(layout, key),
+												);
+												setSelectedSheetPanel(key);
+												setSettingsOpen(false);
+												setSheetOpen(true);
+											} else togglePanel(key);
+										}}
+									>
+										{panels[key].icon}
+										{title}
+									</Button>
+								))}
+						</div>
+					</div>
+				}
+			/>
 		</>
 	);
 }

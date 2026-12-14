@@ -5,6 +5,8 @@ import {
 	getEnabledClientExternalToolDefinitions,
 } from '@/lib/client-external-tool-store';
 
+export type PptChoice = 'auto' | { template_keys: [] | [string]; visual_style: string | null };
+
 export function assistantClientTools(
 	agent: string,
 	session: string,
@@ -29,11 +31,15 @@ export function containsCredential(text: string): boolean {
 }
 
 export interface Run {
+	editable?: boolean;
+	edit_source?: { session_id: string; run_id?: string; message_id: string };
 	created: number;
 	updated: number;
 	attachments: string[];
 	dialogue: { role: 'user' | 'assistant'; text: string }[];
 	message_ids: string[];
+	supplements_received?: number;
+	supplements_sent?: number;
 	id: string;
 	agent_id: string;
 	session_id: string;
@@ -44,7 +50,22 @@ export interface Run {
 	reason?: string;
 	credential_input?: { name: string; label: string } | null;
 	presentation_available?: boolean;
+	revision_available?: boolean;
+	schedule_draft?: {
+		goal: string;
+		frequency: 'daily' | 'weekly';
+		time: string;
+		weekday?: number | null;
+	} | null;
+	revision_of?: string;
 	draft_available?: boolean;
+	source_event?: {
+		id: string;
+		thread: string;
+		external_id: string;
+		policy_version: number;
+		actor: string;
+	} | null;
 	team?: {
 		profile: string;
 		filename: string;
@@ -61,7 +82,10 @@ export interface Run {
 			detail?: string;
 			attempt: number;
 			tokens?: number;
+			/** Tokens charged on behalf of a call that returned no usage, at its reservation. */
+			estimated?: number;
 			reservation?: number;
+			operation?: string;
 		}[];
 	};
 	plan?: { source: string; quote: string }[];
@@ -77,13 +101,18 @@ export interface Run {
 		output_tokens: number;
 	};
 	limits?: { rounds: number | null; tokens: number | null };
+	/** `capped` runs pause on the limits above; `autonomous` ones run until delivered. */
+	policy?: 'autonomous' | 'capped';
+	/** The window the run's latest model request was sent in: numbers only, never text. */
+	context?: RunContext | null;
 	progress?: { rows?: number; phase?: string; embedded?: number; total?: number };
 	result?: {
 		conclusion: string;
 		quality: string;
 		kind?: 'answer' | 'workspace';
-		/** `reply` when the conclusion is the reply's own closing text. */
-		origin?: 'reply';
+		/** `reply` when the conclusion is the reply's own closing text; `assembled` when it was
+		 * written over several rounds and only the whole is the answer. */
+		origin?: 'reply' | 'assembled';
 		checks?: { rule: number; finding: string; evidence_index: number }[];
 		validation?: { interpretation?: string };
 		coverage?: { n_analyzed?: number };
@@ -94,24 +123,84 @@ export interface Run {
 	};
 }
 
+export interface RunContext {
+	policy_version: number;
+	method: string;
+	route: { key: string; window: number; output: number; margin: number; cap: number };
+	factor: number;
+	zones: Record<'Z0' | 'Z1' | 'Z2' | 'Z3' | 'Z4' | 'Z5' | 'Z6', number>;
+	input_tokens: number;
+	ratio: number;
+	/** How many summaries the session is relying on, and how much of the record they cover. */
+	generation: number;
+	covered: number;
+	trimmed: number;
+	/** 1 and 2 are the levels at which the prompt's optional parts were left out. */
+	level: number;
+	retry: boolean;
+	at: number;
+	spent?: { summary_calls: number; summary_input_tokens: number; summary_output_tokens: number };
+}
+
 export const terminal = (state: string) => ['succeeded', 'failed', 'canceled'].includes(state);
-export const runLabel = (
-	run: Run,
-	t: (key: string, options?: { defaultValue?: string }) => string,
-) =>
+type Translate = (key: string, options?: { defaultValue?: string }) => string;
+export const runLabel = (run: Run, t: Translate) =>
 	run.result?.quality === 'with_warnings'
 		? t('run.quality.withWarnings')
 		: run.result?.quality === 'partial'
 			? t('run.quality.partial')
 			: t(`run.state.${run.state}`, { defaultValue: run.state });
 
-/** Share of the task budget a run has spent, or null for runs that predate limits. */
+const waitingReasons = [
+	'approval',
+	'budget',
+	'consent',
+	'credential',
+	'domain',
+	'file',
+	'input',
+	'model',
+	'outline',
+	'stalled',
+	'source_policy',
+	'team_approval',
+	'team_retry',
+];
+const reportPhases = ['prepare', 'engine', 'publication', 'published'];
+
+/** The user already granted remote processing; the run only waits for its job to notice. */
+export const consentRecorded = (run: Run) =>
+	run.state === 'waiting_user' && run.reason === 'consent' && run.detail === '已记录本次远程授权';
+
+/** The run cannot progress until the user decides something. */
+export const needsAttention = (run: Run) =>
+	(run.state === 'waiting_user' && !consentRecorded(run)) ||
+	run.state === 'waiting_reconciliation';
+
+/** Why a run is paused, or what it is doing, in the user's words. */
+export const runHeading = (run: Run, t: Translate) => {
+	if (consentRecorded(run)) return t('run.consentRecorded');
+	if (run.state === 'waiting_user')
+		return run.reason && waitingReasons.includes(run.reason)
+			? t(`run.waiting.${run.reason}`)
+			: runLabel(run, t);
+	if (run.state === 'waiting_job')
+		return run.progress?.phase && reportPhases.includes(run.progress.phase)
+			? t(`run.phases.${run.progress.phase}`)
+			: run.detail || runLabel(run, t);
+	return runLabel(run, t);
+};
+
+/** Share of the task budget a run has spent, or null when the run has no budget to spend. */
 export const budgetShare = (run: Run) =>
 	run.limits?.tokens ? Math.min(1, run.tokens / run.limits.tokens) : null;
 
 export const runApi = {
 	list: (session: string, before?: string) =>
 		client.get<Run[]>('/runs', { session_id: session, ...(before ? { before } : {}) }),
+	/** The owner's unfinished runs in every session: what a reminder can point at. */
+	open: (signal?: AbortSignal) =>
+		client.get<Run[]>('/runs', { open: '1' }, { silent: true, signal }),
 	get: (id: string) => client.get<Run>('/runs/' + id),
 	events: (id: string, after = 0) =>
 		client.get<{ seq: number; state: string; detail: string; created: number }[]>(
@@ -121,13 +210,25 @@ export const runApi = {
 			},
 		),
 	assistant: () => client.post<{ agent_id: string; session_id: string | null }>('/assistant'),
+	edit: (
+		body: {
+			agent_id: string;
+			session_id: string;
+			message_id: string;
+			run_id?: string;
+			text: string;
+			request_id: string;
+		} & Pick<ChatRequest, 'client_builtin_tools' | 'client_external_tools'>,
+	) => client.post<Run>('/assistant/edits', body, undefined, { silent: true }),
 	message: (
 		body: Pick<ChatRequest, 'client_builtin_tools' | 'client_external_tools'> & {
+			ppt_template?: PptChoice;
 			session_id: string;
 			request_id: string;
 			text: string;
 			reply_to?: string;
-			team_profile?: 'ticket-review-v1';
+			preview_ref?: string;
+			agent_id?: string;
 			attachments: { asset: string; filename: string; model_media_type?: string }[];
 		},
 	) => client.post<Run>('/assistant/messages', body),

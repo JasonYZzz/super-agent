@@ -138,7 +138,7 @@ export function EmbeddingSelect({
 				<DropdownMenuSeparator />
 				<DropdownMenuItem onSelect={onAddCredential}>
 					<PlusCircle className="size-4" />
-					<span>{t('embedding-select.addCredential')}</span>
+					<span>{t('settings.credentials')}</span>
 				</DropdownMenuItem>
 			</DropdownMenuContent>
 		</DropdownMenu>

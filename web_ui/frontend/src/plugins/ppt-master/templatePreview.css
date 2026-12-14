@@ -1,0 +1,157 @@
+/* The chat panel owns browsing. Keep its scrollbar at the edge of the workspace. */
+[data-ppt-library-scroll] {
+	max-width: none;
+	justify-content: flex-start;
+	scrollbar-gutter: stable both-edges;
+	scrollbar-width: thin;
+	overscroll-behavior: contain;
+}
+[data-ppt-library-scroll] > * {
+	min-width: 0;
+	max-width: calc(var(--chat-content-w, 48rem) - 3rem);
+}
+.ppt-template-preview {
+	display: grid;
+	grid-template: minmax(0, 1fr) / minmax(0, 1fr) min(32%, 14rem);
+	height: min(60dvh, 30rem);
+	overflow: hidden;
+	background: var(--background);
+	border: 1px solid var(--border);
+	border-radius: 12px;
+}
+.ppt-template-preview[data-single='true'] {
+	height: auto;
+	max-height: min(60dvh, 30rem);
+}
+.ppt-template-pages {
+	position: relative;
+	min-width: 0;
+	min-height: 0;
+	padding: 8px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+	scrollbar-color: transparent transparent;
+}
+.ppt-template-pages:hover,
+.ppt-template-pages:focus-visible {
+	scrollbar-color: var(--border) transparent;
+}
+.ppt-template-pages figure {
+	margin: 0 0 8px;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	overflow: hidden;
+	background: white;
+}
+.ppt-template-pages img {
+	display: block;
+	width: 100%;
+	height: auto;
+	object-fit: contain;
+}
+.ppt-template-pages figure:only-child {
+	margin-bottom: 0;
+}
+.ppt-template-pages figure:only-child img {
+	max-height: calc(100dvh - 4.5rem);
+}
+.ppt-template-info {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	padding: clamp(16px, 1.5vw, 30px);
+	gap: 1.25rem;
+}
+.ppt-template-notes {
+	min-height: 0;
+	overflow-y: auto;
+}
+.ppt-template-actions {
+	display: grid;
+	gap: 8px;
+	margin-top: auto;
+}
+@media (max-width: 700px) {
+	[data-ppt-library-scroll] > * {
+		max-width: 100%;
+	}
+	.ppt-template-preview {
+		height: min(75dvh, 32rem);
+		grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+	}
+	.ppt-template-preview[data-single='true'] {
+		max-height: min(75dvh, 32rem);
+	}
+	.ppt-template-info {
+		display: contents;
+	}
+	.ppt-template-info header {
+		grid-row: 1;
+		padding: 12px 14px;
+	}
+	.ppt-template-pages {
+		grid-row: 2;
+	}
+	.ppt-template-notes,
+	.ppt-template-actions {
+		grid-row: 3;
+		grid-column: 1;
+	}
+	.ppt-template-notes {
+		align-self: start;
+		max-height: 22dvh;
+		margin: 6px 14px 64px;
+	}
+	.ppt-template-actions {
+		align-self: end;
+		display: flex;
+		padding: 8px 14px max(10px, env(safe-area-inset-bottom));
+		align-items: center;
+	}
+	.ppt-template-actions > [data-ppt-use] {
+		min-width: 0;
+		flex: 1;
+	}
+	.ppt-template-actions > div {
+		flex-shrink: 0;
+	}
+}
+
+.ppt-topic-template {
+	position: relative;
+	flex: 0 0 72px;
+	height: 42px;
+	margin: 7px 0 0 6px;
+	overflow: hidden;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--muted);
+	color: var(--muted-foreground);
+	font-size: 11px;
+}
+.ppt-topic-template img {
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	background: white;
+}
+.ppt-topic-template span {
+	display: block;
+	overflow: hidden;
+	padding-inline: 3px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ppt-topic-template img + span {
+	position: absolute;
+	clip-path: inset(50%);
+	width: 1px;
+	height: 1px;
+}
+
+.ppt-free-cover {
+	background:
+		radial-gradient(ellipse at 10% 110%, #f5ccb9, transparent 60%),
+		radial-gradient(ellipse at 100% 110%, #cbdced, transparent 60%), #f8f2e7;
+}

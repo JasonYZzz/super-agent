@@ -27,7 +27,7 @@ import { useTranslation } from '@/i18n/useI18n.ts';
 interface Props {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	onCreated?: () => void;
+	onCreated?: (id: string) => void;
 	defaultType?: string;
 }
 
@@ -74,9 +74,9 @@ export function CreateCredentialDialog({ open, onOpenChange, onCreated, defaultT
 				const val = values[key];
 				if (val !== undefined && val !== '') data[key] = val;
 			}
-			await create({ data });
+			const { credential_id } = await create({ data });
 			onOpenChange(false);
-			onCreated?.();
+			onCreated?.(credential_id);
 		} finally {
 			setSubmitting(false);
 		}
