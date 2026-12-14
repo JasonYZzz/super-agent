@@ -1,0 +1,1568 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>2026 年 AI 明星产品盘点 · 助理工作台</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        --ink: #26251e;
+        --muted: #69675e;
+        --hair: #e3e2db;
+        --floor: #f7f7f4;
+        --wash: #efeee8;
+        --accent: #d04200;
+        font:
+          15px/1.65 Inter,
+          system-ui,
+          "PingFang SC",
+          sans-serif;
+        color: var(--ink);
+        background: var(--floor);
+        scrollbar-color: #cfcdc4 transparent;
+        scrollbar-width: thin;
+      }
+      ::selection {
+        background: #e6e5e0;
+      }
+      body {
+        margin: 0;
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+      }
+      button,
+      textarea,
+      select,
+      input {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        border: none;
+        background: none;
+        display: inline-flex;
+        gap: 7px;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        font-size: 14px;
+        min-height: 36px;
+        border-radius: 8px;
+        padding: 6px 10px;
+        transition: background 0.16s;
+        flex-shrink: 0;
+      }
+      button:hover,
+      button[aria-expanded="true"] {
+        background: var(--wash);
+      }
+      button:active {
+        background: #e6e5e0;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .primary {
+        color: white;
+        background: var(--accent);
+        font-weight: 550;
+        padding: 7px 15px;
+      }
+      .primary:hover {
+        background: #26251e;
+      }
+      .primary:disabled {
+        background: #5a5852;
+      }
+      svg {
+        width: 18px;
+        height: 18px;
+        flex-shrink: 0;
+        vertical-align: middle;
+      }
+      header,
+      .row,
+      .file,
+      footer,
+      .entry,
+      .event {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      header {
+        padding: 10px 24px;
+        min-height: 62px;
+        border-bottom: 1px solid var(--hair);
+        gap: 12px;
+      }
+      small,
+      .quiet {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .space {
+        flex: 1;
+        min-width: 0;
+      }
+      .ellipsis {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #app,
+      main,
+      #feed,
+      aside {
+        min-height: 0;
+        min-width: 0;
+      }
+      #app {
+        display: flex;
+        flex: 1;
+      }
+      main {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+      }
+      #feed,
+      aside {
+        overflow: auto;
+        overscroll-behavior: contain;
+      }
+      .center {
+        max-width: 772px;
+        width: 100%;
+        margin: auto;
+        padding-inline: 24px;
+      }
+      #feed {
+        flex: 1;
+      }
+      #stream {
+        padding-block: 26px 8px;
+      }
+      article {
+        padding: 16px 0;
+        overflow-wrap: anywhere;
+      }
+      p {
+        margin: 10px 0;
+      }
+      h1 {
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: -0.4px;
+        margin: 12px 0 6px;
+      }
+      h2 {
+        font-size: 16px;
+        margin: 0;
+        font-weight: 600;
+      }
+      h3 {
+        font-size: 14px;
+        margin: 0 0 12px;
+      }
+      .avatar {
+        height: 30px;
+        width: 30px;
+        border-radius: 50%;
+        background: #ffeedb;
+      }
+      .user {
+        max-width: 87%;
+        width: fit-content;
+        background: #eaeae4;
+        border-radius: 12px;
+        padding: 11px 16px;
+        margin: 8px 0 8px auto;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 14px;
+        margin: 12px 0 15px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 9px 10px;
+        border-bottom: 1px solid var(--hair);
+        vertical-align: top;
+      }
+      th {
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--muted);
+      }
+      td:first-child {
+        width: 28%;
+        font-weight: 550;
+      }
+      td:nth-child(2) {
+        width: 34%;
+      }
+      td:last-child {
+        color: #5d5a50;
+      }
+      th:first-child,
+      td:first-child {
+        padding-left: 0;
+      }
+      .file,
+      #composer {
+        background: white;
+        border: 1px solid #dcdad3;
+        border-radius: 12px;
+      }
+      .file {
+        margin: 18px 0 0;
+        padding: 10px;
+        gap: 5px;
+      }
+      .entry {
+        text-align: left;
+        justify-content: start;
+        padding: 5px;
+        flex: 1;
+        min-width: 0;
+      }
+      .entry b {
+        font-weight: 550;
+        display: block;
+        overflow-wrap: anywhere;
+      }
+      .doc {
+        background: var(--wash);
+        padding: 10px;
+        border-radius: 8px;
+        display: flex;
+        color: #625f56;
+      }
+      .doc svg {
+        width: 21px;
+        height: 21px;
+      }
+
+      .compact {
+        padding: 6px 8px;
+      }
+      #composer {
+        background: white;
+        border: 1px solid #dcdad3;
+        border-radius: 12px;
+      }
+      .file {
+        margin: 18px 0 0;
+        padding: 10px;
+        gap: 5px;
+      }
+      .entry {
+        text-align: left;
+        justify-content: start;
+        padding: 5px;
+        flex: 1;
+        min-width: 0;
+      }
+      .entry b {
+        font-weight: 550;
+        display: block;
+        overflow-wrap: anywhere;
+      }
+      .doc {
+        background: var(--wash);
+        padding: 10px;
+        border-radius: 8px;
+        display: flex;
+        color: #625f56;
+      }
+      .doc svg {
+        width: 21px;
+        height: 21px;
+      }
+      .edit {
+        border: 1px solid #cfcdc4;
+      }
+      .compact {
+        padding: 6px 8px;
+      }
+      .suggest {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin: 0 0 12px;
+      }
+      .suggest button {
+        border: 1px solid var(--hair);
+        font-size: 13px;
+      }
+      .suggest svg {
+        color: var(--muted);
+        width: 15px;
+      }
+      #composer {
+        padding: 10px 12px;
+        border-color: #cfcdc4;
+      }
+      #composer:focus-within {
+        border-color: var(--accent);
+      }
+      textarea {
+        width: 100%;
+        resize: none;
+        min-height: 56px;
+        display: block;
+        padding: 4px 6px;
+        border: none;
+        outline: none !important;
+        caret-color: var(--accent);
+        line-height: 1.55;
+        background: transparent;
+      }
+      textarea::placeholder {
+        color: #5a5852;
+      }
+      #send svg {
+        width: 16px;
+      }
+
+      #notice {
+        font-size: 13px;
+        padding: 6px 4px 10px;
+        color: #5a5852;
+      }
+      footer {
+        min-height: 39px;
+        font-size: 12px;
+        color: var(--muted);
+        justify-content: center;
+      }
+      footer button {
+        font-size: 12px;
+        min-height: 30px;
+        padding: 3px 5px;
+      }
+      footer svg {
+        width: 14px;
+      }
+
+      aside {
+        background: #fafaf7;
+        width: clamp(308px, 26vw, 420px);
+        border-left: 1px solid var(--hair);
+        padding: 0 22px 30px;
+      }
+      aside > div:first-child {
+        position: sticky;
+        top: 0;
+        background: #fafaf7;
+        padding: 15px 0;
+        z-index: 1;
+      }
+      aside section {
+        padding: 20px 0;
+        border-top: 1px solid var(--hair);
+      }
+      aside .entry {
+        width: 100%;
+        margin: 3px 0;
+        gap: 9px;
+        padding: 6px 2px;
+      }
+      aside .doc {
+        padding: 7px;
+      }
+      aside .entry b {
+        font-size: 13px;
+      }
+      aside small {
+        font-size: 12px;
+      }
+      .event {
+        font-size: 14px;
+        align-items: baseline;
+        margin: 12px 0;
+        gap: 9px;
+      }
+      .event svg {
+        width: 16px;
+        height: 16px;
+      }
+      .ok {
+        color: #1f8a65;
+      }
+      .event time {
+        font-size: 12px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .wide {
+        width: 100%;
+        justify-content: start;
+        border: 1px solid var(--hair);
+        background: white;
+      }
+      .paper {
+        font-size: 14px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        padding-block: 12px;
+      }
+      .paper h2 {
+        margin-bottom: 10px;
+      }
+      .panelActions {
+        margin: 14px 0;
+        flex-wrap: wrap;
+      }
+      select,
+      input {
+        padding: 8px;
+        border: 1px solid #cfcdc4;
+        background: white;
+        border-radius: 8px;
+        max-width: 100%;
+      }
+      #overlay {
+        position: fixed;
+        inset: 0;
+        background: #26251e36;
+        z-index: 2;
+      }
+      #overlay,
+      [hidden] {
+        display: none !important;
+      }
+      .spin {
+        animation: rotate 1.5s linear infinite;
+      }
+      @keyframes rotate {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+      @media (max-width: 1020px) {
+        aside {
+          position: fixed;
+          inset: 0 0 0 auto;
+          z-index: 3;
+          width: min(410px, 100%);
+        }
+        #overlay:not([hidden]) {
+          display: block !important;
+        }
+      }
+      @media (max-width: 650px) {
+        header {
+          padding: 7px 13px;
+          gap: 5px;
+          min-height: 54px;
+        }
+        .desktop {
+          display: none;
+        }
+        .center {
+          padding-inline: 15px;
+        }
+        #stream {
+          padding-top: 12px;
+        }
+        #feed {
+          font-size: 14px;
+        }
+        h1 {
+          font-size: 18px;
+        }
+        th,
+        td {
+          font-size: 13px;
+          padding: 7px 5px;
+        }
+        .file {
+          flex-wrap: wrap;
+          gap: 3px;
+          padding: 7px;
+        }
+        .file .entry {
+          flex-basis: 100%;
+        }
+
+        .who {
+          font-size: 14px;
+        }
+        footer {
+          gap: 4px;
+        }
+
+        .row button {
+          font-size: 13px;
+        }
+      }
+      @media (pointer: coarse) {
+        button {
+          min-height: 44px;
+        }
+        footer button {
+          min-height: 44px;
+        }
+      }
+
+      #stream {
+        padding-bottom: 18px;
+      }
+      #composer {
+        padding: 10px 12px;
+      }
+      #inputLine {
+        min-height: 44px;
+      }
+      #inputLine small {
+        font-size: 12px;
+        padding-left: 6px;
+      }
+      #send {
+        min-width: 38px;
+        min-height: 38px;
+        padding: 8px;
+      }
+      #send svg {
+        width: 20px;
+        height: 20px;
+      }
+      #draft {
+        min-height: 56px;
+      }
+      aside {
+        width: clamp(380px, 39vw, 680px);
+        background: white;
+        padding-inline: 24px;
+      }
+      aside > div:first-child {
+        background: white;
+      }
+      #guide p {
+        line-height: 1.75;
+      }
+      #guide li {
+        margin: 12px 0;
+      }
+      #guide ol {
+        padding-left: 22px;
+      }
+      aside .entry {
+        padding-block: 10px;
+      }
+      aside .entry small {
+        display: block;
+      }
+      .preview {
+        line-height: 1.8;
+        font-size: 14px;
+        overflow-wrap: anywhere;
+      }
+      .preview table {
+        font-size: 13px;
+      }
+      .preview h3 {
+        margin-top: 22px;
+      }
+      details {
+        margin: 10px 0;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      summary {
+        cursor: pointer;
+        list-style: none;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 30px;
+      }
+      summary::-webkit-details-marker {
+        display: none;
+      }
+      summary svg {
+        height: 15px;
+        width: 15px;
+      }
+      summary:hover {
+        color: var(--ink);
+      }
+      details[open] summary svg:last-child {
+        transform: rotate(90deg);
+      }
+      details ol {
+        margin: 6px 0;
+        padding-left: 24px;
+      }
+      details li {
+        padding: 2px 0;
+      }
+      .user {
+        margin-top: 10px;
+      }
+      #live {
+        padding: 4px 0 12px;
+      }
+      #live:empty {
+        display: none;
+      }
+      #live p {
+        font-size: 14px;
+      }
+      #live svg {
+        width: 16px;
+      }
+      #history article {
+        padding: 10px 0;
+      }
+      #history p {
+        margin: 8px 0;
+      }
+      #history .who {
+        margin-bottom: 6px;
+      }
+      #guide {
+        font-size: 14px;
+      }
+      button:disabled {
+        opacity: 0.55;
+      }
+      #fileList .entry,
+      .file .entry {
+        min-height: 44px;
+      }
+      #feed {
+        scroll-padding-bottom: 16px;
+      }
+      #notice {
+        padding-inline: 6px;
+      }
+      #notice button {
+        border: 1px solid var(--hair);
+        margin-left: 6px;
+      }
+      #schedule input,
+      #schedule select {
+        display: block;
+        margin: 6px 0 18px;
+        width: 100%;
+      }
+      #schedule textarea {
+        border: 1px solid #cfcdc4;
+        background: white;
+        border-radius: 8px;
+        min-height: 106px;
+        margin: 6px 0 18px;
+      }
+      #schedule textarea:focus {
+        border-color: var(--accent);
+      }
+      @media (max-width: 1020px) {
+        aside {
+          width: min(510px, 100%);
+        }
+      }
+      @media (max-width: 650px) {
+        header {
+          gap: 7px;
+        }
+        .file {
+          flex-wrap: nowrap;
+        }
+        .file .entry {
+          flex-basis: 0;
+        }
+        .file .doc {
+          padding: 7px;
+        }
+        .file .entry b {
+          font-size: 13px;
+        }
+        .file .entry small {
+          font-size: 12px;
+        }
+        .file button {
+          padding-inline: 5px;
+        }
+        .file .entry {
+          gap: 6px;
+        }
+        aside {
+          padding-inline: 15px;
+        }
+        #draft {
+          font-size: 16px;
+        }
+        #inputLine small {
+          font-size: 11px;
+        }
+        footer {
+          font-size: 11px;
+        }
+        #stream {
+          padding-bottom: 5px;
+        }
+        .center {
+          padding-inline: 14px;
+        }
+        #send {
+          min-height: 44px;
+          min-width: 44px;
+        }
+        .preview table {
+          font-size: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="row desktop"
+        ><i data-i="Folder"></i> db-test <i data-i="ChevronRight"></i
+      ></span>
+      <div class="space ellipsis">2026 年 AI 明星产品盘点</div>
+      <button
+        id="files"
+        onclick="togglePanel()"
+        aria-controls="side"
+        aria-expanded="false"
+      ></button>
+    </header>
+    <div id="app">
+      <main>
+        <div id="feed" tabindex="0" aria-label="对话记录">
+          <div id="stream" class="center">
+            <div class="user">26 年有哪些 AI 领域的明星产品？</div>
+            <article id="original">
+              <div class="who row">
+                <img
+                  class="avatar"
+                  alt=""
+                  src="data:image/webp;base64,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"
+                /><b>通用助手</b><small>15:02</small>
+              </div>
+
+              <details>
+                <summary>
+                  <i data-i="Check"></i>用时 4 分 49 秒
+                  <i data-i="ChevronRight"></i>
+                </summary>
+                <ol>
+                  <li>整理产品资料，按使用场景归类</li>
+                  <li>标出缺少官方依据的条目</li>
+                  <li>发布 Markdown 报告</li>
+                </ol>
+              </details>
+              <h1>2026 年 AI 明星产品盘点</h1>
+              <p>
+                我按日常工作场景把产品分成三组。做研究时，先看结论能不能追溯到原始资料。处理文件时，更值得看的是第二轮修改能否保留第一轮的成果。
+              </p>
+              <div id="comparison"></div>
+              <p>
+                <strong>还有 5 项待核实。</strong> Grok、Sora、Qwen、Manus
+                和腾讯元宝的部分动态缺少官方依据。我把它们列在报告末尾，和已确认的条目分开了。
+              </p>
+              <div id="first"></div>
+            </article>
+            <div id="history" aria-live="polite"></div>
+            <div id="live" role="status"></div>
+          </div>
+        </div>
+        <div class="center" id="bottom">
+          <div id="notice" role="status" hidden></div>
+          <form id="composer">
+            <textarea
+              id="draft"
+              rows="2"
+              placeholder="给通用助手发消息…"
+              aria-label="消息"
+            ></textarea>
+            <div class="row" id="inputLine">
+              <small class="space" id="hint"></small>
+              <button type="button" id="stop" onclick="stopJob()" hidden>
+                <i data-i="Square"></i>停止
+              </button>
+              <button
+                type="submit"
+                class="primary"
+                id="send"
+                title="发送"
+                aria-label="发送"
+                disabled
+              >
+                <i data-i="ArrowUp"></i>
+              </button>
+            </div>
+          </form>
+          <footer>
+            离线演示 · 示例数据
+            <button onclick="panel('guide')">试用说明</button
+            ><button onclick="location.reload()">
+              <i data-i="RotateCcw"></i>重置
+            </button>
+          </footer>
+        </div>
+      </main>
+      <div id="overlay" hidden onclick="closePanel()"></div>
+      <aside id="side" hidden aria-label="会话侧栏" tabindex="-1">
+        <div class="row">
+          <button
+            id="back"
+            class="compact"
+            aria-label="全部产物"
+            onclick="panel('files')"
+            hidden
+          >
+            <i data-i="ArrowLeft"></i>
+          </button>
+          <h2 class="space" id="heading"></h2>
+          <button class="compact" aria-label="关闭面板" onclick="closePanel()">
+            <i data-i="X"></i>
+          </button>
+        </div>
+        <div id="details"></div>
+      </aside>
+    </div>
+    <script>
+      const icons = {
+        ArrowUp: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+        ArrowLeft: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+
+        FileText:
+          '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+
+        Square: '<rect width="18" height="18" x="3" y="3" rx="2"/>',
+        ChevronRight: '<path d="m9 18 6-6-6-6"/>',
+        Folder:
+          '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+        FolderOpen:
+          '<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>',
+        Check: '<path d="M20 6 9 17l-5-5"/>',
+        X: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+        Download:
+          '<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>',
+        RotateCcw:
+          '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+
+        LoaderCircle: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
+      };
+      const $ = (id) => document.getElementById(id);
+      const svg = (name, cls = "") =>
+        '<svg aria-hidden="true" class="' +
+        cls +
+        '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+        icons[name] +
+        "</svg>";
+      document
+        .querySelectorAll("[data-i]")
+        .forEach((x) => (x.outerHTML = svg(x.dataset.i)));
+      const escapeText = (text) =>
+        String(text)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;");
+      const base = "2026 年 AI 领域明星产品盘点";
+      const clock = () =>
+        new Date().toLocaleTimeString("zh-CN", {
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        });
+      const narrow = matchMedia("(max-width:1020px)");
+      const who = $("original").querySelector(".who").outerHTML;
+      // 离线交互样例。下面的文本匹配仅用于演示场景，正式系统由助理调用工具。
+      const draft = $("draft"),
+        products = ["Grok", "Sora", "Qwen", "Manus", "腾讯元宝"];
+      const examples = [
+        ["资料研究", "ChatGPT、Gemini", "来源能否逐条回查"],
+        ["桌面办公", "Claude、Kimi Work", "能否接着修改已有文档"],
+        ["软件开发", "Codex、Claude Code", "能否运行测试并交付改动"],
+      ];
+      function table(rows) {
+        return (
+          "<table><thead><tr>" +
+          rows[0].map((v) => "<th>" + escapeText(v) + "</th>").join("") +
+          "</tr></thead><tbody>" +
+          rows
+            .slice(1)
+            .map(
+              (r) =>
+                "<tr>" +
+                r.map((v) => "<td>" + escapeText(v) + "</td>").join("") +
+                "</tr>",
+            )
+            .join("") +
+          "</tbody></table>"
+        );
+      }
+      const mainRows = [["使用场景", "代表产品", "对比重点"], ...examples];
+      $("comparison").innerHTML = table(mainRows);
+      const items = [
+        {
+          kind: "report",
+          title: base,
+          v: 1,
+          from: null,
+          time: "15:02",
+          check: false,
+          summary: false,
+          official: false,
+          short: false,
+        },
+      ];
+      const newest = (kind) => items.findLastIndex((d) => d.kind === kind);
+      const heads = () =>
+        items.map((d, i) => i).filter((i) => newest(items[i].kind) === i);
+      const label = (i) => items[i].title + " · V" + items[i].v;
+      const partName = (i) =>
+        items[i].kind === "report" ? "盘点报告" : "核对清单";
+      const fileLink = (i) =>
+        '<button class="compact" aria-label="下载 ' +
+        label(i) +
+        '" title="下载示例 Markdown" onclick="downloadFile(' +
+        i +
+        ')">' +
+        svg("Download") +
+        "</button>";
+      function entry(i) {
+        const d = items[i];
+        return (
+          '<button class="entry" onclick="readFile(' +
+          i +
+          ')"><span class="doc">' +
+          svg("FileText") +
+          '</span><span class="space"><b>' +
+          d.title +
+          ".md</b><small>Markdown · V" +
+          d.v +
+          " · " +
+          d.time +
+          "</small></span></button>"
+        );
+      }
+      function card(i) {
+        return (
+          '<div class="file">' +
+          entry(i) +
+          '<button onclick="readFile(' +
+          i +
+          ')">预览</button>' +
+          fileLink(i) +
+          "</div>"
+        );
+      }
+      $("first").innerHTML = card(0);
+      function documentParts(d) {
+        const parts = [["heading", d.title]];
+        if (d.summary)
+          parts.push(
+            ["sub", "摘要"],
+            [
+              "text",
+              "关注资料研究、桌面办公和开发三类场景。五项产品动态尚缺少官方依据。",
+            ],
+          );
+        if (d.kind === "report")
+          parts.push(
+            ["sub", "产品对比"],
+            d.short
+              ? [
+                  "text",
+                  "研究工具看来源，办公工具看能否接续修改，开发工具看测试结果。",
+                ]
+              : ["table", mainRows],
+          );
+        parts.push(["sub", "待核实的五项产品"]);
+        if (d.official)
+          parts.push([
+            "text",
+            "核查范围限厂商官网和官方公告。未经确认的信息不写入正文。",
+          ]);
+        if (d.check)
+          parts.push([
+            "table",
+            [
+              ["产品", d.official ? "官方来源" : "核对内容", "状态"],
+              ...products.map((p) => [
+                p,
+                d.official ? "待补充" : "年度产品动态",
+                "待核实",
+              ]),
+            ],
+          ]);
+        else
+          parts.push([
+            "text",
+            products.join("、") + "。相关动态尚缺少可核验的官方依据。",
+          ]);
+        return parts;
+      }
+      function downloadFile(i) {
+        const text = documentParts(items[i])
+          .map(([kind, t]) => {
+            if (kind === "table")
+              return [t[0], t[0].map(() => "---"), ...t.slice(1)]
+                .map((r) => "| " + r.join(" | ") + " |")
+                .join("\n");
+            return { heading: "# ", sub: "## ", text: "" }[kind] + t;
+          })
+          .join("\n\n");
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(
+          new Blob([text + "\n\n离线演示样本，不含实时核查结果。"], {
+            type: "text/markdown",
+          }),
+        );
+        a.download = label(i) + "-示例.md";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      }
+      let view = "",
+        preview = 0,
+        returnFocus,
+        active = null,
+        question = null,
+        stale = false,
+        schedule = null,
+        scheduleDraft = null;
+      function modalState() {
+        const modal = !!view && narrow.matches;
+        $("overlay").hidden = !modal;
+        document.querySelector("main").inert = modal;
+        document.querySelector("header").inert = modal;
+        $("side").setAttribute("role", modal ? "dialog" : "complementary");
+        if (modal) $("side").setAttribute("aria-modal", "true");
+        else $("side").removeAttribute("aria-modal");
+      }
+      narrow.onchange = modalState;
+      function closePanel() {
+        view = "";
+        $("side").hidden = true;
+        modalState();
+        $("files").setAttribute("aria-expanded", "false");
+        returnFocus?.focus({ preventScroll: true });
+      }
+      function readFile(i) {
+        preview = i;
+        panel("preview");
+      }
+      function togglePanel() {
+        if (view === "files") closePanel();
+        else panel("files");
+      }
+      function panel(next) {
+        if (!view) returnFocus = document.activeElement;
+        view = next;
+        $("files").setAttribute("aria-expanded", "true");
+        $("side").hidden = false;
+        modalState();
+        $("heading").textContent = {
+          guide: "如何试用",
+          files: "会话产物",
+          preview: "文件预览",
+          schedule: "日程草稿",
+        }[view];
+        $("back").hidden = view !== "preview";
+        renderSide();
+        $("side").scrollTop = 0;
+        $("side").focus({ preventScroll: true });
+      }
+      function renderSide() {
+        const pane = $("details");
+        if (view === "guide")
+          pane.innerHTML =
+            '<section id="guide"><p>这里演示几轮连续对话。回到聊天框，直接输入下面的句子即可。</p><ol><li>为什么还有五项没核实？</li><li>把这五项在报告里单独列成表格。</li><li>执行时再说「只用官方来源」。</li><li>再单独给我一份核对清单。</li><li>说「加一段摘要」，看到助理追问后回答「盘点报告」。</li><li>每周一上午九点检查这些产品的动态。</li></ol><p class="quiet">原型只模拟这些示例及相近说法。文件可以预览、下载。没有实际联网、模型调用或定时执行。</p></section>';
+        if (view === "files")
+          pane.innerHTML =
+            '<section id="fileList">' +
+            heads()
+              .reverse()
+              .map((i) => entry(i))
+              .join("") +
+            '</section><p class="quiet">打开文件可以查看历史版本。</p>';
+        if (view === "preview") {
+          const d = items[preview],
+            more = newest(d.kind);
+          pane.innerHTML =
+            '<section><div class="row"><select aria-label="查看历史版本" onchange="readFile(Number(this.value))">' +
+            items
+              .map((v, i) =>
+                v.kind === d.kind
+                  ? '<option value="' +
+                    i +
+                    '" ' +
+                    (i === preview ? "selected" : "") +
+                    ">V" +
+                    v.v +
+                    (v.from === null
+                      ? " · 原版"
+                      : " · 基于 V" + items[v.from].v) +
+                    "</option>"
+                  : "",
+              )
+              .reverse()
+              .join("") +
+            '</select><div class="space"></div>' +
+            fileLink(preview) +
+            "</div>" +
+            (more !== preview
+              ? '<p><button class="wide" onclick="readFile(' +
+                more +
+                ')">查看最新版 V' +
+                items[more].v +
+                "</button></p>"
+              : "") +
+            '<div class="preview">' +
+            documentParts(d)
+              .map(([k, t]) =>
+                k === "table"
+                  ? table(t)
+                  : k === "heading"
+                    ? "<h1>" + t + "</h1>"
+                    : k === "sub"
+                      ? "<h3>" + t + "</h3>"
+                      : "<p>" + t + "</p>",
+              )
+              .join("") +
+            "</div><small>离线示例 · 未查询外部来源</small></section>";
+        }
+        if (view === "schedule") {
+          pane.innerHTML =
+            '<form id="schedule"><label>更新要求<textarea name="goal" required></textarea></label><label>重复<select name="when" required><option value="">选择频率</option><option>每周一</option><option>每周五</option><option>每天</option></select></label><label>北京时间<input required name="time" type="time"></label><p class="quiet">仅在本页模拟保存，不触发真实日程，也不会自动携带会话文件。</p><div class="row"><button class="primary">模拟保存</button><button type="button" onclick="closePanel()">取消</button></div></form>';
+          const f = $("schedule");
+          f.elements.goal.value =
+            scheduleDraft?.text ||
+            "核查 AI 产品的官方更新，汇总变化和待核实项。";
+          f.elements.when.value = scheduleDraft?.when || "";
+          f.elements.time.value = scheduleDraft?.time || "";
+          f.onsubmit = (e) => {
+            e.preventDefault();
+            if (!f.elements.goal.value.trim()) return;
+            schedule = {
+              text: f.elements.goal.value.trim(),
+              when: f.elements.when.value,
+              time: f.elements.time.value,
+            };
+            closePanel();
+            answer(
+              "已在本页模拟保存日程，" +
+                schedule.when +
+                " " +
+                schedule.time +
+                "。不会实际运行。",
+            );
+            bottom();
+          };
+        }
+      }
+      document.onkeydown = (e) => {
+        if (e.key === "Escape" && view) closePanel();
+      };
+      function bottom() {
+        $("feed").scrollTop = $("feed").scrollHeight;
+      }
+      function nearEnd() {
+        return (
+          $("feed").scrollHeight -
+            $("feed").scrollTop -
+            $("feed").clientHeight <
+          65
+        );
+      }
+      function user(text) {
+        $("history").insertAdjacentHTML(
+          "beforeend",
+          '<div class="user">' + escapeText(text) + "</div>",
+        );
+      }
+      function answer(html) {
+        $("history").insertAdjacentHTML(
+          "beforeend",
+          "<article>" +
+            who.replace("15:02", clock()) +
+            '<div class="reply">' +
+            html +
+            "</div></article>",
+        );
+      }
+      function sync() {
+        const busy = !!active;
+        $("files").innerHTML = svg("FolderOpen") + "产物 " + heads().length;
+        $("stop").hidden = !busy;
+        $("send").disabled = !draft.value.trim() || stale;
+        $("hint").textContent = busy
+          ? "发消息补充要求"
+          : question
+            ? "等待你的回答"
+            : "";
+        draft.placeholder = busy
+          ? "还有什么要求？"
+          : question
+            ? "直接回复通用助手…"
+            : "给通用助手发消息…";
+        $("notice").hidden = !stale;
+        $("live").innerHTML = busy
+          ? '<div class="row quiet">' +
+            svg("LoaderCircle", "spin") +
+            escapeText(active.step) +
+            "</div>"
+          : "";
+        draft.style.height = "auto";
+        draft.style.height = Math.min(138, draft.scrollHeight) + "px";
+      }
+      function end(html) {
+        const stick = nearEnd();
+        clearTimeout(active.tick);
+        clearTimeout(active.done);
+        active = null;
+        if (draft.value.trim()) stale = true;
+        answer(html);
+        sync();
+        if (stick) bottom();
+      }
+      function stopJob() {
+        end("<p>已停止。已发布的文件保持原样。</p>");
+      }
+      function processStep() {
+        const job = active;
+        clearTimeout(job.tick);
+        clearTimeout(job.done);
+        job.tick = setTimeout(() => {
+          if (job !== active) return;
+          job.step = job.notes.length
+            ? "已带入补充要求，正在核对内容"
+            : job.kind === "research"
+              ? "正在比对示例材料中的来源"
+              : job.kind === "list"
+                ? "正在整理五项产品的核对清单"
+                : "正在核对变更，保留原版";
+          sync();
+        }, 2200);
+        job.done = setTimeout(() => {
+          if (job === active) finish();
+        }, 7800);
+      }
+      function start(kind, text, index) {
+        const step =
+          kind === "research"
+            ? "正在检查五个产品条目"
+            : kind === "list"
+              ? "正在提取报告中的待核实项"
+              : "正在阅读《" + label(index) + "》";
+        active = { kind, text, index, notes: [], step };
+        processStep();
+      }
+      function finish() {
+        const { kind, index, notes, text } = active,
+          t = [text, ...notes].join(" ");
+        if (kind === "research")
+          return end(
+            "<p>示例材料里没有可逐项核实的公告链接。这五项仍标为待核实，原报告没有变动。</p>",
+          );
+        const next =
+          kind === "list"
+            ? { kind: "list", title: "AI 产品核对清单", check: true }
+            : { ...items[index] };
+        const changes = [];
+        function add(key, reason) {
+          if (!next[key]) {
+            next[key] = true;
+            changes.push(reason);
+          }
+        }
+        if (
+          /表格|表里|五项|产品对比|核对表|五条|5 条|5条|名单|汇总表|五个|5个|列表|5 项|5项|五个|清单|核实项|核实的|单列|成表|列出来|一列|对比表|补进|补到/.test(
+            t,
+          )
+        )
+          add("check", "把五项待核实产品单列成表");
+        if (/摘要|概述|总结|结论/.test(t)) add("summary", "增加摘要");
+        if (/精简|简短|压缩|简洁|缩短/.test(t) && next.kind === "report")
+          add("short", "精简对比部分");
+        if (/官方|来源|官网|链接/.test(t)) {
+          add("check", "增加逐项核对表");
+          add("official", "增加官方来源栏。缺少依据的条目已标为待补充");
+        }
+        if (
+          kind === "revision" &&
+          changes.length &&
+          JSON.stringify(documentParts(next)) ===
+            JSON.stringify(documentParts(items[index]))
+        )
+          changes.length = 0;
+        if (kind === "list") changes.unshift("生成独立的核对清单");
+        if (kind === "revision" && !changes.length)
+          return end(
+            "<p>原文件已保留。这个离线示例可演示增加摘要、单列五项核对表或补充官方来源栏。相同内容不会重复生成版本。</p>",
+          );
+        const n = newest(next.kind);
+        next.v = n < 0 ? 1 : items[n].v + 1;
+        next.time = clock();
+        next.from = kind === "list" ? null : index;
+        items.push(next);
+        if (view === "files" || view === "preview") renderSide();
+        const detail =
+          kind === "list"
+            ? "原报告保持不变。"
+            : "保留了来源版本 V" + items[index].v + "。";
+        end(
+          "<p>已" +
+            changes.join("，") +
+            "。" +
+            detail +
+            "</p>" +
+            card(items.length - 1),
+        );
+      }
+      function findSource(text) {
+        const chosen = /盘点|报告|正文/.test(text)
+          ? "report"
+          : /核对清单|第二份/.test(text)
+            ? "list"
+            : /第一份/.test(text)
+              ? "report"
+              : null;
+        const visible =
+          view === "preview" &&
+          !narrow.matches &&
+          /这份|这篇|右边|当前|眼前|正在看/.test(text);
+        const kind =
+          chosen ||
+          (visible
+            ? items[preview].kind
+            : heads().length === 1
+              ? "report"
+              : null);
+        if (!kind) return -1;
+        const version = text.match(/v\s*(\d+)|第(\d+)版/i);
+        if (version || /原版|第一版|第二版/.test(text)) {
+          const v = version
+            ? Number(version[1] || version[2])
+            : /第二版/.test(text)
+              ? 2
+              : 1;
+          return items.findIndex((x) => x.kind === kind && x.v === v);
+        }
+        return !chosen && visible ? preview : newest(kind);
+      }
+      function resolveRevision(text, identification = text) {
+        const i = findSource(identification);
+        if (i < 0) {
+          question = text;
+          answer(
+            "<p>" +
+              (heads().length > 1
+                ? "你想改《AI 明星产品盘点》还是《AI 产品核对清单》？"
+                : "当前没有找到指定版本。请告诉我要用哪一版报告。") +
+              "</p>",
+          );
+          return;
+        }
+        question = null;
+        start("revision", text, i);
+      }
+      function routeExample(t) {
+        if (/怎么改|如何改|怎么写|只讲|先给建议|有什么建议|怎么优化/.test(t)) {
+          question = null;
+          if (active && /先别|不要|别改/.test(t)) stopJob();
+          answer(
+            "<p>建议把五项未核实内容集中放在文末，按产品、官方来源、核实状态分三列。没有链接的条目标为待补充，避免读者误以为已经核实。</p>",
+          );
+          return;
+        }
+        if (
+          !active &&
+          /查一遍|再查|核对一下|核实一下/.test(t) &&
+          (!/补进|改成|更新|写入/.test(t) || /先不|别改|不要改/.test(t))
+        ) {
+          question = null;
+          start("research", t, 0);
+          return;
+        }
+
+        if (
+          /取消|算了|先别|不用了|不要修改|不改|别改|不用改|先不改|不要改|别动|不动原/.test(
+            t,
+          )
+        ) {
+          question = null;
+          if (active) stopJob();
+          else answer("<p>好的，保留原文件。</p>");
+          return;
+        }
+        if (active) {
+          active.notes.push(t);
+          active.step = "已收到补充，等待带入下一轮";
+          processStep();
+          return;
+        }
+        if (question) {
+          const request = question;
+          resolveRevision(request + " " + t, t);
+          if (question) question = request;
+          return;
+        }
+        if (/每周|每天|定时|日程/.test(t)) {
+          const h = t.match(/(\d{1,2})[:：点时](\d{2})?/);
+          const hour = h ? Number(h[1]) : /九点/.test(t) ? 9 : null;
+          const mins = h?.[2] || "00";
+          const time =
+            hour !== null && hour < 24 && Number(mins) < 60
+              ? String(hour).padStart(2, "0") + ":" + mins
+              : "";
+          const when = t.match(/每周一|每周五|每天/)?.[0] || "";
+          scheduleDraft = {
+            when,
+            time,
+            text: /产品|动态/.test(t)
+              ? t
+              : "检查 AI 产品的官方更新，汇总变化和待核实项。",
+          };
+          answer(
+            '<p>可以定期核对产品动态。请在日程草稿里确认频率、时间和资料范围，保存前不会运行。</p><button class="wide" onclick="panel(\'schedule\')">查看日程草稿</button>',
+          );
+          return;
+        }
+        if (
+          /有几项|为什么|哪些|哪五|哪5|原因|如何|怎么改|建议|怎样|先解释|能不能|可不可以|是什么/.test(
+            t,
+          )
+        ) {
+          answer(
+            "<p>这五项是 Grok、Sora、Qwen、Manus 和腾讯元宝。现有资料没有可逐条核对的官方公告，暂时无法确认这些产品的年度动态。</p>",
+          );
+          return;
+        }
+        if (
+          !/报告里|报告中|写进|列成|报告内/.test(t) &&
+          /单独|另做|另外做|再做一份|另出/.test(t) &&
+          /清单|核对表|表格/.test(t)
+        ) {
+          if (newest("list") >= 0)
+            answer("<p>会话里已有一份核对清单，可以在产物里查看。</p>");
+          else start("list", t, 0);
+          return;
+        }
+        if (
+          /精简|简短|缩短|简洁|增加|正文|多一列|单独列|改|更新|补充到|补充进|补充这|把这|加到|补进|补充到|补到|加入|加上|加一|增加|写进|写入|放进|单列|成表|列出来|清单|表格|摘要|精简|压缩|加个|添加|列成|做成|补一|补上|调整/.test(
+            t,
+          )
+        ) {
+          resolveRevision(t);
+          return;
+        }
+        if (
+          /只用官方|只看官方|只采用官方|核实|核查|查一下|查证|继续|调研|搜/.test(
+            t,
+          )
+        ) {
+          start("research", t, 0);
+          return;
+        }
+        answer(
+          "<p>这是离线示例。可以问我为什么有五项待核实，或说“把这五项在报告里单列成表格”。</p>",
+        );
+      }
+      function send() {
+        const t = draft.value.trim();
+        if (!t || stale) return;
+        user(t);
+        draft.value = "";
+        routeExample(t);
+        sync();
+        bottom();
+        draft.focus();
+      }
+      $("notice").innerHTML =
+        '上一轮已结束，草稿未发送。<button onclick="stale=false;sync();draft.focus()">保留为新消息</button>';
+      $("composer").onsubmit = (e) => {
+        e.preventDefault();
+        send();
+      };
+      draft.oninput = () => {
+        if (!draft.value.trim()) stale = false;
+        sync();
+      };
+      draft.onkeydown = (e) => {
+        if (
+          e.key === "Enter" &&
+          !e.shiftKey &&
+          !e.isComposing &&
+          e.keyCode !== 229
+        ) {
+          e.preventDefault();
+          send();
+        }
+      };
+      sync();
+      bottom();
+    </script>
+  </body>
+</html>
+<!-- Lucide icons
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
