@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="760" viewBox="0 0 1040 760" role="img" aria-labelledby="bot-runtime-title bot-runtime-desc" id="bot-runtime-root">
+<title id="bot-runtime-title">助理 Bot 的执行架构</title>
+<desc id="bot-runtime-desc">服务将聊天送入 AgentScope 会话，将持续委托交给 CoreRuns；CoreRuns 使用角色、会话和固定技能推进任务，保存文字结论或文件交付。</desc>
+<defs><marker id="bot-runtime-bot-runtime-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#68675e"/></marker></defs>
+<rect width="1040" height="760" fill="#fafaf7"/>
+<g font-family="Inter, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+<text x="32" y="49" fill="#26251e" font-weight="600" font-size="34">一条请求，由谁推进？</text>
+<text x="32" y="81" fill="#595950" font-weight="400" font-size="19">普通聊天随会话执行。需要跨轮推进和验收的委托，由后台调度器接手。</text>
+<rect x="364" y="240" width="644" height="388" rx="8" fill="#f1f0ea" stroke="none"/>
+<path d="M311 163 H466" fill="none" stroke="#68675e" stroke-width="1.6" marker-end="url(#bot-runtime-bot-runtime-arrow)"/>
+<path d="M522 201 V214 Q522 222 514 222 H192 Q184 222 184 230 V271" fill="none" stroke="#68675e" stroke-width="1.6" marker-end="url(#bot-runtime-bot-runtime-arrow)"/>
+<path d="M872 201 V270" fill="none" stroke="#68675e" stroke-width="1.6" marker-end="url(#bot-runtime-bot-runtime-arrow)"/>
+<path d="M184 355 V426" fill="none" stroke="#68675e" stroke-width="1.6" marker-end="url(#bot-runtime-bot-runtime-arrow)"/>
+<path d="M540 355 V426" fill="none" stroke="#68675e" stroke-width="1.6" marker-end="url(#bot-runtime-bot-runtime-arrow)"/>
+<path d="M842 355 V426" fill="none" stroke="#68675e" stroke-width="1.6" marker-end="url(#bot-runtime-bot-runtime-arrow)"/>
+<rect x="32" y="121" width="279" height="80" rx="6" fill="#ffffff" stroke="#c9c7bc"/>
+<text x="50" y="154" fill="#26251e" font-weight="600" font-size="22">工作台与 API 客户端</text>
+<text x="50" y="183" fill="#595950" font-weight="400" font-size="16">提交目标、对话材料或附件</text>
+<text x="347" y="152" fill="#595950" font-weight="400" font-size="15">HTTP 请求</text>
+<rect x="468" y="121" width="540" height="80" rx="6" fill="#ffffff" stroke="#c9c7bc"/>
+<text x="486" y="154" fill="#26251e" font-weight="600" font-size="22">Python API · ServiceBoundary</text>
+<text x="486" y="183" fill="#595950" font-weight="400" font-size="16">验证身份，按会话、资源权限与实例能力受理请求</text>
+<text x="45" y="253" fill="#595950" font-weight="400" font-size="15" font-family="Menlo, Consolas, monospace">/chat/</text>
+<text x="384" y="261" fill="#595950" font-weight="400" font-size="14" font-family="Menlo, Consolas, monospace">/assistant/messages · /runs</text>
+<rect x="32" y="273" width="306" height="82" rx="6" fill="#ffffff" stroke="#c9c7bc"/>
+<text x="50" y="306" fill="#26251e" font-weight="600" font-size="22">AgentScope 会话</text>
+<text x="50" y="335" fill="#595950" font-weight="400" font-size="16">负责人可用 TeamSay 向成员派工</text>
+<rect x="383" y="273" width="605" height="82" rx="6" fill="#fff2e8" stroke="#bc6c43"/>
+<text x="401" y="306" fill="#ab3c09" font-weight="600" font-size="22">CoreRuns · 持续委托调度</text>
+<text x="401" y="335" fill="#595950" font-weight="400" font-size="16">按 Run 的状态、预算和检查点选择下一步</text>
+<text x="42" y="393" fill="#595950" font-weight="400" font-size="15">消息与审批事件</text>
+<text x="392" y="393" fill="#595950" font-weight="400" font-size="15">模型回复与引文</text>
+<text x="732" y="393" fill="#595950" font-weight="400" font-size="15">受管文件作业</text>
+<rect x="32" y="429" width="306" height="177" rx="6" fill="#ffffff" stroke="#c9c7bc"/>
+<text x="48" y="457" fill="#595950" font-weight="500" font-size="14">会话记录</text>
+<text x="48" y="491" fill="#26251e" font-weight="600" font-size="22">原生对话与团队</text>
+<text x="48" y="521" fill="#595950" font-weight="400" font-size="16">成员在各自会话收发消息。</text>
+<text x="48" y="546" fill="#595950" font-weight="400" font-size="16">历史与工具确认可回看。</text>
+<rect x="48" y="560" width="274" height="1" rx="0" fill="#dfddd3" stroke="none"/>
+<text x="48" y="587" fill="#26251e" font-weight="600" font-size="16">交付　最终回复 / 成员消息</text>
+<rect x="383" y="429" width="291" height="177" rx="6" fill="#ffffff" stroke="#c9c7bc"/>
+<text x="399" y="457" fill="#595950" font-weight="500" font-size="14">chat_tick</text>
+<text x="399" y="491" fill="#26251e" font-weight="600" font-size="22">文字交付</text>
+<text x="399" y="521" fill="#595950" font-weight="400" font-size="16">当前角色根据目标与材料答复。</text>
+<text x="399" y="546" fill="#595950" font-weight="400" font-size="16">证据型技能另核对引文与步骤。</text>
+<rect x="399" y="560" width="259" height="1" rx="0" fill="#dfddd3" stroke="none"/>
+<text x="399" y="587" fill="#26251e" font-weight="600" font-size="16">交付　结论 / 引文</text>
+<rect x="693" y="429" width="295" height="177" rx="6" fill="#ffffff" stroke="#c9c7bc"/>
+<text x="709" y="457" fill="#595950" font-weight="500" font-size="14">report_tick</text>
+<text x="709" y="491" fill="#26251e" font-weight="600" font-size="22">文件交付</text>
+<text x="709" y="521" fill="#595950" font-weight="400" font-size="16">后台推进已登记的文件作业。</text>
+<text x="709" y="546" fill="#595950" font-weight="400" font-size="16">读取作业回执，快照验收产物。</text>
+<rect x="709" y="560" width="263" height="1" rx="0" fill="#dfddd3" stroke="none"/>
+<text x="709" y="587" fill="#26251e" font-weight="600" font-size="16">交付　文件 / 摘要</text>
+<rect x="32" y="651" width="976" height="1" rx="0" fill="#bdbbb0" stroke="none"/>
+<text x="32" y="688" fill="#26251e" font-weight="600" font-size="19">共享基础设施</text>
+<text x="193" y="686" fill="#26251e" font-weight="600" font-size="17" font-family="Menlo, Consolas, monospace">SQL</text>
+<text x="193" y="718" fill="#595950" font-weight="400" font-size="16">会话、Run 与回执</text>
+<text x="470" y="686" fill="#26251e" font-weight="600" font-size="17">消息总线</text>
+<text x="470" y="718" fill="#595950" font-weight="400" font-size="16">队列、锁与唤醒信号</text>
+<text x="752" y="686" fill="#26251e" font-weight="600" font-size="17">工作区与数据目录</text>
+<text x="752" y="718" fill="#595950" font-weight="400" font-size="16">附件、作业与产物快照</text>
+</g>
+</svg>

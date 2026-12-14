@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>助理 Bot 设计与实现评审 · Super Agent Harness</title><style>
+*{box-sizing:border-box}html{scroll-padding-top:20px}body{margin:0;background:#f7f7f4;color:#26251e;font:16px/1.82 Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}a{color:#883c16;text-underline-offset:4px}a:hover{text-decoration-thickness:2px}header{background:#26251e;color:white;padding:16px clamp(18px,4vw,70px);display:flex;justify-content:space-between;align-items:center;font-size:14px}header b{letter-spacing:.07em}header span{color:#d8d6ca}.layout{max-width:1510px;margin:auto;display:grid;grid-template-columns:172px minmax(0,1fr);gap:clamp(24px,4vw,72px);padding:0 4vw}aside{align-self:start;position:sticky;top:24px;padding-top:35px}nav a{display:block;color:#49473e;text-decoration:none;padding:7px 0;font-size:14px}nav a:hover,nav a:focus-visible{color:#a74412;text-decoration:underline}main{min-width:0;padding:40px 0 85px}.intro{border-top:4px solid #e65314;background:#fff;padding:clamp(22px,3vw,48px);border-bottom:1px solid #cfcdc4}.intro p{max-width:62em}.meta,small,figcaption{font-size:13px;color:#68665b}h1{font-size:clamp(32px,4.4vw,64px);letter-spacing:-.055em;line-height:1.16;margin:16px 0 18px;font-weight:600}h2{display:flex;align-items:baseline;gap:14px;font-size:clamp(24px,2.4vw,36px);line-height:1.3;letter-spacing:-.035em;margin:0 0 20px}h2 small{font:500 15px/1.4 monospace;color:#914017}section{padding:42px 0 26px;border-bottom:1px solid #cfcdc4}p,li{max-width:81ch}li{margin:8px 0}main a{overflow-wrap:anywhere}code,pre{font: .89em/1.7 "SFMono-Regular",Consolas,monospace}code{background:#eeede6;border-radius:4px;padding:.13em .3em;overflow-wrap:anywhere}pre{padding:16px;background:#282722;color:#f8f6ec;overflow:auto}pre code{background:none}.scroll{overflow-x:auto;border:1px solid #d6d4ca;border-radius:6px;margin:17px 0}table{border-collapse:collapse;width:100%;min-width:650px;font-size:14px;line-height:1.7;background:white}td,th{padding:13px 15px;border-bottom:1px solid #e3e1d8;text-align:left;vertical-align:top}th{background:#eae9e1;color:#424138}td:first-child{font-weight:600;min-width:7em}#products table{min-width:900px;table-layout:fixed}#products th:first-child{width:7em}figure{margin:24px 0}.art svg{width:100%;min-width:740px;height:auto;display:block}.art{background:#fafaf7}figcaption{text-align:left}.summary{font-size:18px}footer{margin-top:24px}@media(max-width:850px){.layout{display:block;padding:0 18px}aside{position:static;padding-top:14px}nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:2px 6px}nav a{font-size:12px;padding:4px 0}main{padding-top:16px}header{padding:12px 18px}header span{font-size:12px}section{padding:32px 0 18px}}@media print{aside,header,footer{display:none}.layout{display:block;padding:0}main{padding:0}.scroll{overflow:visible}table,#products table{min-width:0;font-size:9pt}td,th{padding:5px}.art svg{min-width:0}tr,figure,h2{break-inside:avoid}h2{break-after:avoid}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style></head>
+<body id="top"><header><b>Super Agent Harness</b><span>工程文档　/　设计评审</span></header>
+<div class="layout"><aside><nav aria-label="章节目录"><a href="#architecture">01　系统全图</a><a href="#teams">02　团队与会话</a><a href="#runs">03　持续委托</a><a href="#example">04　从会议到交付</a><a href="#boundaries">05　身份与环境</a><a href="#products">06　商用产品对照</a><a href="#dsh">07　DSH 原型</a><a href="#review">08　设计确认</a></nav></aside><main>
+<div class="intro"><div class="meta">2026 年 12 月 10 日　·　AgentScope 2.0.13　·　角色委托与交付修订版</div><h1>助理 Bot 设计与实现</h1><p class="summary">今天可以把工作交给一个角色、一组能互相发消息的成员，或一条有验收条件的持续委托。三者的差别，在于谁负责推进，以及用户凭什么判断工作已经完成。</p><p>从会议记录出发，本文追踪一项工作如何绑定负责人、保留依据、接受修订并设为日程。产品对照聚焦同样一件事交给不同助理后，用户还需要做哪些决定。</p></div>
+<section id="architecture"><h2><small>01</small>系统全图</h2>
+<p>从浏览器发送一条消息，决定后续行为的是入口、会话身份和部署能力。图中的三条路径共用服务边界，但各自有不同的完成条件。普通团队建好之后，即使能看到所有成员，也要等实际消息和模型派工才会开展工作。</p>
+<figure><div class="scroll art"><svg xmlns="http://www.w3.org/2000/svg" width="1040" height="760" viewBox="0 0 1040 760" role="img" aria-labelledby="bot-runtime-title bot-runtime-desc" id="bot-runtime-root">
+<title id="bot-runtime-title">助理 Bot 的执行架构</title>
+<desc id="bot-runtime-desc">服务将聊天送入 AgentScope 会话，将持续委托交给 CoreRuns；CoreRuns 使用角色、会话和固定技能推进任务，保存文字结论或文件交付。</desc>
+<defs><marker id="bot-runtime-bot-runtime-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#68675e"/></marker></defs>
+<rect width="1040" height="760" fill="#fafaf7"/>
+<g font-family="Inter, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+<text x="32" y="49" fill="#26251e" font-weight="600" font-size="34">一条请求，由谁推进？</text>
+<text x="32" y="81" fill="#595950" font-weight="400" font-size="19">普通聊天随会话执行。需要跨轮推进和验收的委托，由后台调度器接手。</text>
+<rect x="364" y="240" width="644" height="388" rx="8" fill="#f1f0ea" stroke="none"/>
+<path d="M311 163 H466" fill="none" stroke="#68675e" stroke-width="1.6" marker-end="url(#bot-runtime-bot-runtime-arrow)"/>
+<path d="M522 201 V214 Q522 222 514 222 H192 Q184 222 184 230 V271" fill="none" stroke="#68675e" stroke-width="1.6" marker-end="url(#bot-runtime-bot-runtime-arrow)"/>
+<path d="M872 201 V270" fill="none" stroke="#68675e" stroke-width="1.6" marker-end="url(#bot-runtime-bot-runtime-arrow)"/>
+<path d="M184 355 V426" fill="none" stroke="#68675e" stroke-width="1.6" marker-end="url(#bot-runtime-bot-runtime-arrow)"/>
+<path d="M540 355 V426" fill="none" stroke="#68675e" stroke-width="1.6" marker-end="url(#bot-runtime-bot-runtime-arrow)"/>
+<path d="M842 355 V426" fill="none" stroke="#68675e" stroke-width="1.6" marker-end="url(#bot-runtime-bot-runtime-arrow)"/>
+<rect x="32" y="121" width="279" height="80" rx="6" fill="#ffffff" stroke="#c9c7bc"/>
+<text x="50" y="154" fill="#26251e" font-weight="600" font-size="22">工作台与 API 客户端</text>
+<text x="50" y="183" fill="#595950" font-weight="400" font-size="16">提交目标、对话材料或附件</text>
+<text x="347" y="152" fill="#595950" font-weight="400" font-size="15">HTTP 请求</text>
+<rect x="468" y="121" width="540" height="80" rx="6" fill="#ffffff" stroke="#c9c7bc"/>
+<text x="486" y="154" fill="#26251e" font-weight="600" font-size="22">Python API · ServiceBoundary</text>
+<text x="486" y="183" fill="#595950" font-weight="400" font-size="16">验证身份，按会话、资源权限与实例能力受理请求</text>
+<text x="45" y="253" fill="#595950" font-weight="400" font-size="15" font-family="Menlo, Consolas, monospace">/chat/</text>
+<text x="384" y="261" fill="#595950" font-weight="400" font-size="14" font-family="Menlo, Consolas, monospace">/assistant/messages · /runs</text>
+<rect x="32" y="273" width="306" height="82" rx="6" fill="#ffffff" stroke="#c9c7bc"/>
+<text x="50" y="306" fill="#26251e" font-weight="600" font-size="22">AgentScope 会话</text>
+<text x="50" y="335" fill="#595950" font-weight="400" font-size="16">负责人可用 TeamSay 向成员派工</text>
+<rect x="383" y="273" width="605" height="82" rx="6" fill="#fff2e8" stroke="#bc6c43"/>
+<text x="401" y="306" fill="#ab3c09" font-weight="600" font-size="22">CoreRuns · 持续委托调度</text>
+<text x="401" y="335" fill="#595950" font-weight="400" font-size="16">按 Run 的状态、预算和检查点选择下一步</text>
+<text x="42" y="393" fill="#595950" font-weight="400" font-size="15">消息与审批事件</text>
+<text x="392" y="393" fill="#595950" font-weight="400" font-size="15">模型回复与引文</text>
+<text x="732" y="393" fill="#595950" font-weight="400" font-size="15">受管文件作业</text>
+<rect x="32" y="429" width="306" height="177" rx="6" fill="#ffffff" stroke="#c9c7bc"/>
+<text x="48" y="457" fill="#595950" font-weight="500" font-size="14">会话记录</text>
+<text x="48" y="491" fill="#26251e" font-weight="600" font-size="22">原生对话与团队</text>
+<text x="48" y="521" fill="#595950" font-weight="400" font-size="16">成员在各自会话收发消息。</text>
+<text x="48" y="546" fill="#595950" font-weight="400" font-size="16">历史与工具确认可回看。</text>
+<rect x="48" y="560" width="274" height="1" rx="0" fill="#dfddd3" stroke="none"/>
+<text x="48" y="587" fill="#26251e" font-weight="600" font-size="16">交付　最终回复 / 成员消息</text>
+<rect x="383" y="429" width="291" height="177" rx="6" fill="#ffffff" stroke="#c9c7bc"/>
+<text x="399" y="457" fill="#595950" font-weight="500" font-size="14">chat_tick</text>
+<text x="399" y="491" fill="#26251e" font-weight="600" font-size="22">文字交付</text>
+<text x="399" y="521" fill="#595950" font-weight="400" font-size="16">当前角色根据目标与材料答复。</text>
+<text x="399" y="546" fill="#595950" font-weight="400" font-size="16">证据型技能另核对引文与步骤。</text>
+<rect x="399" y="560" width="259" height="1" rx="0" fill="#dfddd3" stroke="none"/>
+<text x="399" y="587" fill="#26251e" font-weight="600" font-size="16">交付　结论 / 引文</text>
+<rect x="693" y="429" width="295" height="177" rx="6" fill="#ffffff" stroke="#c9c7bc"/>
+<text x="709" y="457" fill="#595950" font-weight="500" font-size="14">report_tick</text>
+<text x="709" y="491" fill="#26251e" font-weight="600" font-size="22">文件交付</text>
+<text x="709" y="521" fill="#595950" font-weight="400" font-size="16">后台推进已登记的文件作业。</text>
+<text x="709" y="546" fill="#595950" font-weight="400" font-size="16">读取作业回执，快照验收产物。</text>
+<rect x="709" y="560" width="263" height="1" rx="0" fill="#dfddd3" stroke="none"/>
+<text x="709" y="587" fill="#26251e" font-weight="600" font-size="16">交付　文件 / 摘要</text>
+<rect x="32" y="651" width="976" height="1" rx="0" fill="#bdbbb0" stroke="none"/>
+<text x="32" y="688" fill="#26251e" font-weight="600" font-size="19">共享基础设施</text>
+<text x="193" y="686" fill="#26251e" font-weight="600" font-size="17" font-family="Menlo, Consolas, monospace">SQL</text>
+<text x="193" y="718" fill="#595950" font-weight="400" font-size="16">会话、Run 与回执</text>
+<text x="470" y="686" fill="#26251e" font-weight="600" font-size="17">消息总线</text>
+<text x="470" y="718" fill="#595950" font-weight="400" font-size="16">队列、锁与唤醒信号</text>
+<text x="752" y="686" fill="#26251e" font-weight="600" font-size="17">工作区与数据目录</text>
+<text x="752" y="718" fill="#595950" font-weight="400" font-size="16">附件、作业与产物快照</text>
+</g>
+</svg></div><figcaption>图 1　请求分流、后台调度与交付结果 · <a href="bot-runtime.svg">矢量图 SVG</a> · <a href="bot-runtime.png">高清 PNG</a></figcaption></figure>
+<div class="scroll" tabindex="0" role="region" aria-label="系统全图对照表"><table>
+<thead>
+<tr>
+<th>路径</th>
+<th>谁决定下一步</th>
+<th>用户从哪里找回结果</th>
+<th>完成的证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>角色聊天与原生团队</td>
+<td>AgentScope 在各自会话运行 ReAct。负责人可用 TeamSay 向成员发消息</td>
+<td>回原会话、切换团队成员或搜索历史消息</td>
+<td>成员回复、工具结果、最终答复</td>
+</tr>
+<tr>
+<td>当前角色的持续委托</td>
+<td>CoreRuns 根据检查点调度回复、受管作业和用户操作</td>
+<td>任务中心、待处理、原会话</td>
+<td>普通问答看最终文本，声明验收的技能看提交结论或已核验文件</td>
+</tr>
+<tr><td>重复性工作</td><td>用户从成功交付打开日程草稿，确认后由 AgentScope 调度</td><td>日程和对应会话</td><td>草稿带入原目标与负责人。另选时间、模型并核对权限，为每次执行准备可访问的材料</td></tr>
+</tbody>
+</table></div>
+<p>入口可查 <a href="../src/super_agent/app.py">服务装配</a>、<a href="../src/super_agent/assistant_workspace.py">团队创建</a>、<a href="../src/super_agent/runs.py">Run 分流</a> 和 <a href="../web_ui/frontend/src/hooks/useAssistantTurns.ts">前端发送逻辑</a>。</p>
+</section>
+<section id="teams"><h2><small>02</small>助理、团队与会话</h2>
+<p>以“研究员核实材料，编辑写简报”为例。在名册里保存两个角色，为研究员开启允许邀请，建队时选择编辑为负责人、研究员为成员。角色的系统指令定义职责，团队描述保存协作目标，每位参与者有自己的会话与初始模型配置。团队内如何拆解这次简报，由模型根据指令和上下文决定。</p>
+<ol>
+<li><strong>建队。</strong> 前端调用 <code>POST /workbench/teams</code>。后端取已验证的 owner，检查模型凭据、角色所有权、1–20 个成员、可邀请设置及重复角色。根据 owner 和完整请求计算团队 ID，同一请求重放取得同一团队。</li>
+<li><strong>持久化。</strong> 服务分配工作区标识，在同一 SQL 事务写入 TeamRecord、负责人会话和成员会话。成员会话绑定 team_id。角色可在多个团队复用，工作目录是否共享由工作区策略决定。</li>
+<li><strong>执行。</strong> 用户进入负责人会话发消息。原生聊天入队后通过 SSE 返回进度；TeamSay 可以将问题送到成员会话，成员再向负责人汇报。创建团队本身没有生成研究结果，也没有承诺两人均已工作。</li>
+<li><strong>回看。</strong> 可以从团队面板切换成员，或按标题、可见消息文本搜索会话。工作台的任务、待办和文字或文件交付来自持久 Run；普通团队聊天按会话回看。因此“找到研究员的回答”和“找到已发布的报告”使用不同入口。</li>
+</ol>
+<p><a href="assistant-workspace.md">角色和界面操作手册</a> · <a href="../web_ui/frontend/src/pages/workbench/AssistantRoster.tsx">名册实现</a> · <a href="../tests/test_assistant_workspace.py">建队与搜索回归</a></p>
+</section>
+<section id="runs"><h2><small>03</small>持续委托如何执行</h2>
+<p><strong>受理和重试。</strong> 内置通用助手由 <code>POST /assistant</code> 按账户初始化。开启持续执行后，附件先上传至 <code>/run-inputs</code>，消息经 <code>/assistant/messages</code> 提交。请求携带 request_id，服务核对 owner、agent_id、会话归属、指纹和附件，固定所选 Skill 的快照。同号同内容可重取原 Run，换内容会冲突。同一会话最多持有一个活动 Run，补充消息通过 reply_to 关联原委托。</p>
+<p><strong>推进和退出。</strong> 后台轮询到期 Run，普通任务继续原生回复，已登记的报告或演示技能走受管作业。状态更新使用版本条件，在同一事务追加事件。前端断开时服务可以继续执行；回来时按 Run 状态、事件和会话历史重建视图。服务停机期间的可恢复性取决于该类操作已写下的回执。</p>
+<div class="scroll" tabindex="0" role="region" aria-label="持续委托对照表"><table>
+<thead>
+<tr>
+<th>检查点</th>
+<th>继续的依据</th>
+<th>缺少依据时</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>普通回复</td>
+<td>模型结束工具调用并产生最终文字</td>
+<td>输出被截断时保留部分内容；截断的工具调用不执行</td>
+</tr>
+<tr>
+<td>声明 evidence 验收的技能</td>
+<td>提交步骤、结论和可校验引文；文件交付有独立快照</td>
+<td>未满足条件时携带缺项有限续跑，达上限后等人决定</td>
+</tr>
+<tr>
+<td>报告或演示作业</td>
+<td>已登记技能与解释器、固定版本、输入材料、作业心跳或退出回执、产物清单</td>
+<td>缺模型、远程同意、凭据或有效输入时分别等待处理；状态不明则对账</td>
+</tr>
+<tr>
+<td>预算和时限</td>
+<td>模型调用前按加权 token 检查余量；接近上限时提醒收尾</td>
+<td>用尽后保留完成工具，尚未完成的任务可暂停追加预算；到期触发结清</td>
+</tr>
+<tr>
+<td>取消和恢复</td>
+<td>控制指令针对指定版本，恢复时读取已保存的状态与操作号</td>
+<td>旧版本操作被拒绝。在途工作先结清，未知外部副作用需要核实</td>
+</tr>
+</tbody>
+</table></div>
+<p>默认每项持续任务上限为 16 轮、60 万加权 token 和 4 小时，自动补跑默认最多 2 次。缓存折扣服务于执行预算，账单核对仍需真实供应商数据。<a href="../README.md">配置与操作</a> · <a href="../src/super_agent/run_store.py">状态与事件事务</a> · <a href="../src/super_agent/budget.py">预算检查</a> · <a href="../tests/test_core_runs.py">回归用例</a></p>
+</section>
+<section id="example"><h2><small>04</small>从会议记录到可修订的交付</h2>
+<p>周一计划周四完成联调，周三复盘改到周五。林琳负责联调，帮助中心文案已审阅，灰度上线日期仍待研发确认。这份材料既有已完成事项，也有变更和未知项。<a href="../examples/project-meeting.md">打开完整会议记录</a></p>
+<ol><li><strong>交代目标。</strong> 在本人拥有的项目助理或团队负责人会话中，上传记录或直接粘贴原文，发送「使用 project-brief 梳理进度变化，每项列出原文依据」。聚焦决策、负责人和待定项时可选 decision-review。</li>
+<li><strong>检查依据。</strong> 服务固定所选技能版本，记录输入材料。证据型技能先登记验收步骤，再提交结论及引文。核对“改到周五”的引文，同时检查是否将灰度上线日期保留为待确认。机器校验引文能否定位，内容判断仍由读者审阅。</li>
+<li><strong>找回交付。</strong> 在任务中心按负责助理筛选。交付记录可按目标、文字结论或文件名搜索。打开结果可以回到原会话，文件交付还可预览或下载。</li>
+<li><strong>提出修订。</strong> 在原会话输入框说明修改要求，例如“把刚才简报里的时间变化放在首段”。原结果和后续回复都保留在会话中。报告及演示作业另有专用输入协议。</li>
+<li><strong>安排下次。</strong> 启用调度后，从成功交付点「设为日程…」，核对负责人和目标，指定时间、重复频率、模型和权限。下次所需的资料应在新任务中指明。原会话的附件、凭据与临时授权不会复制到日程。</li></ol>
+<p><a href="../src/super_agent/conversation.py">受理与补充</a> · <a href="../src/super_agent/run_api.py">版本与操作接口</a> · <a href="../src/super_agent/skills/project-brief/SKILL.md">项目简报验收步骤</a> · <a href="../tests/test_workbench.py">交付与修订回归</a></p></section>
+<section id="boundaries"><h2><small>05</small>身份、记忆与执行环境</h2>
+<div class="scroll" tabindex="0" role="region" aria-label="身份与环境对照表"><table>
+<thead>
+<tr>
+<th>资产或边界</th>
+<th>当前实现</th>
+<th>对使用者的含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>身份和权限</td>
+<td>本机回环身份或部署的 OIDC 身份；服务端按 principal 解析 owner，再限制会话、资源和产物访问。工具执行按会话权限处理确认</td>
+<td>知道会话号或文件名不足以取得另一账户的材料；允许角色被邀请与允许读取他人凭据是两项独立判断</td>
+</tr>
+<tr>
+<td>长期记忆</td>
+<td>按 owner + agent_id 保存主题笔记，索引进入提示，模型可以列出和读取，写入受权限约束，编辑和遗忘校验修订</td>
+<td>同一角色跨会话可沿用偏好；成员的独立历史、一个人的笔记与全公司的共享知识有不同范围</td>
+</tr>
+<tr>
+<td>技能与工具</td>
+<td>Skill 提供指令或登记的受管作业；MCP 提供工具；先安装到个人资源库，再装配到工作区。知识库、模型与凭据按部署配置</td>
+<td>看见菜单并不能证明某项工具可运行；实例 OpenAPI 的 x-harness、实际凭据和工作区装配共同决定可用性</td>
+</tr>
+<tr>
+<td>工作区与产物</td>
+<td>Local、Docker 或 K8s manager 分配工作区，绑定记录与卷标识核对。工作区可写文件；正式交付另存清单、摘要或快照</td>
+<td>可以核对下载的字节；摘要不能判定报告事实准确。持久工作目录也不自动提供可接管的图形桌面</td>
+</tr>
+<tr>
+<td>部署与恢复</td>
+<td>本地 SQLite + 进程内总线；多副本配置使用 PostgreSQL、Redis 与共享存储。数据库承载任务状态，卷承载输入、作业和文件</td>
+<td>恢复时需同时找回数据、文件和签名材料。原生日程调度、Run 轮询和外部事件接入是不同的触发机制</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="../src/super_agent/boundary.py">身份边界</a> · <a href="../src/super_agent/memory.py">记忆实现</a> · <a href="../src/super_agent/workspaces.py">工作区绑定</a> · <a href="../src/super_agent/records.py">数据表</a> · <a href="../deploy/README.md">部署和恢复手册</a></p>
+</section>
+<section id="products"><h2><small>06</small>同一项委托，四种产品逻辑</h2>
+<p>假设用户说：“每周查一遍交付材料，有问题找负责人，给我一份能复核的报告。”比较应沿着这句话追问：下周谁会启动工作、谁有权联络负责人、我如何知道报告对应哪一版？下表中的商用产品行为取自官方产品文档，未进行账户实测。它们的内部队列、重试事务、账本和存储实现均不据产品演示推断。</p>
+<div class="scroll" tabindex="0" role="region" aria-label="商用产品对照对照表"><table>
+<thead>
+<tr>
+<th>环节</th>
+<th>Super Agent Harness</th>
+<th>Grok Bot 1.0</th>
+<th>Qoder QBot</th>
+<th>OpenAI Dot</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>委托对象</td>
+<td>本人拥有的角色或团队负责人可在原会话受理持续委托</td>
+<td>将职责交给可供多人使用的 Team Bot，可进入 Slack、Teams 等团队讨论</td>
+<td>主对话交代目标和材料，创建不同职责的 Bot 并转交工作</td>
+<td>从个人目标与已有 ChatGPT 记忆起步，在同一助理对话持续调整多个任务</td>
+</tr>
+<tr>
+<td>谁发现工作</td>
+<td>用户直接发消息或设定日程。新日程可以从成功交付发起</td>
+<td>可在团队讨论中发现待办、跟进未完事项并提出承接</td>
+<td>可约定频率、时区、产物，并据历史上下文提出后续行动</td>
+<td>可在两次对话间检查进展、结合已连接应用发起后续工作</td>
+</tr>
+<tr>
+<td>如何协作</td>
+<td>自由团队由负责人向成员发送 TeamSay，持久委托保留该负责人的角色和会话</td>
+<td>Bot 可邀请其他职责 Bot 参与当前讨论，并把需判断的问题带给团队</td>
+<td>可在职责 Bot 之间交接任务，选云端或获准的在线设备执行</td>
+<td>个人助理可创建或管理 Work、Codex 任务；本地工作形成单独任务</td>
+</tr>
+<tr>
+<td>工作环境</td>
+<td>AgentScope 工作区、模型工具、技能和 MCP。运行能力由部署提供</td>
+<td>每个 Bot 有可登录业务工具的电脑，支持在应用间操作</td>
+<td>隔离云电脑；云任务可在本机关机后继续，本地任务需要设备在线且 Qoder 可用</td>
+<td>自带云电脑和浏览器，用户可接管再归还控制权；本机访问默认关闭</td>
+</tr>
+<tr>
+<td>偏好和复用</td>
+<td>按账户与角色保存记忆，委托固定技能版本，已完成的目标可以另设日程</td>
+<td>团队反馈可改善共享 Bot；示范操作可存为例程</td>
+<td>可记住报告格式，通过约定的检查重复跟进</td>
+<td>从 ChatGPT 记忆与持续反馈学习个人工作方式</td>
+</tr>
+<tr>
+<td>人工决定</td>
+<td>用户确认工具权限，按版本补充、取消或修订。新日程另行选择模型和权限</td>
+<td>Bot 可把需要团队判断或批准的工作带回原沟通场所</td>
+<td>缺资料或需要授权时回到主对话，请用户决定</td>
+<td>用户控制应用访问，可暂停、查看活动，必要时接管浏览器</td>
+</tr>
+<tr>
+<td>如何验收</td>
+<td>回到原会话核对结论及材料引文。受管作业可检验文件与摘要，修订另存版本</td>
+<td>团队可在工作所在应用复核结果，产品公开展示文档与演示稿交付</td>
+<td>按目标与约定产物审阅结果，可在主对话检查或追加要求</td>
+<td>在对话与 Activity 查看工作，并检查或调整后续任务</td>
+</tr>
+</tbody>
+</table></div>
+<p>Grok 对照依据为<a href="https://x.ai/bot">产品说明</a>与<a href="https://grok.com/news/grok-bot-1-0">1.0 发布说明</a>。QBot 指 Qoder 的云端团队，依据为<a href="https://docs.qoder.com/qoder/qbot">操作文档</a>与<a href="https://www.alibabacloud.com/blog/introducing-qbot-an-ai-team-that-keeps-your-next-task-moving_603850">阿里云发布说明</a>。Dot 指 OpenAI Dot，依据为<a href="https://openai.com/index/introducing-dots/">产品说明</a>与<a href="https://help.openai.com/en/articles/20001530-getting-started-with-your-dot">账户和设备操作指南</a>。</p>
+<p><strong>对产品设计的影响。</strong> 与 Grok 的主要距离是多人共用一个有长期职责的 Bot，包括由谁授权它在群聊中代表团队行动。与 QBot 的距离是同一委托跨职责、跨执行环境后的持续跟进。与 Dot 的距离是个人助理在多个项目间主动安排工作，以及用户在执行桌面接管与交还控制权。当前持久技能快照执行器要求本地工作区。已有角色可按名称选用随服务提供的两个简报模板；工作区里装备的同名技能优先。本次把负责人、原始材料和修改要求贯穿会话与交付。跨应用执行、共享身份和外发仍需具体接入方的授权与回执。</p>
+</section>
+<section id="dsh"><h2><small>07</small>DSH 的接单机制与本项目的对应关系</h2>
+<p>DeepSeek 的公开原型面向单个 GitHub 仓库，可接入飞书。它把“看到一条消息”“获得做事的授权”“把执行交给一个进程”分开建模。以下按公开仓库版本 <code>8c32a9d</code> 对照。该仓库明确标为研究代码，公开版与内部系统有差异。<a href="https://github.com/deepseek-ai/dsh-superagent-prototype/tree/8c32a9dc5d72c033816c6a8110b37f40cf94fba4">版本与范围</a></p>
+<div class="scroll" tabindex="0" role="region" aria-label="DSH 原型对照表"><table>
+<thead>
+<tr>
+<th>决策点</th>
+<th>DSH 公开实现</th>
+<th>本项目的等价物与差异</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>消息如何归位</td>
+<td>Source 把 Trigger 映射到 Thread，订阅把上下文分发到关联 Ticket。关联关系本身不授予权力</td>
+<td>owner、agent_id、session_id 确定对话位置。提交有 request_id，进行中的补充以 reply_to 关联 Run</td>
+</tr>
+<tr>
+<td>由谁决定接单</td>
+<td>同一 Thread 的 Eval 串行，先由确定性 gate 检查身份与权限，再做模型研判；形成可查 Decision</td>
+<td>用户直接交办或确认新日程。服务核对角色、会话、工具权限；建队时另验角色邀请资格</td>
+</tr>
+<tr>
+<td>授权变更后怎么办</td>
+<td>Mandate 固定初始范围；策略变化通知活动派工，已结束工作项恢复前重验</td>
+<td>工具和费用依当前授权判断。修订引用原目标与材料，新日程重新配置权限</td>
+</tr>
+<tr>
+<td>业务与执行的寿命</td>
+<td>Ticket 可跨多次 Assignment，每次派工绑定 Executor。满足条件的人类跟进可唤醒已结束 Ticket</td>
+<td>一个 Run 保存一轮委托，修订产生有 revision_of 的新 Run。团队角色可在多个会话复用</td>
+</tr>
+<tr>
+<td>如何对外回话</td>
+<td>Channel 定位 GitHub 或飞书写入目标；Outbox 将发送意图与回执持久化，再执行外部写入</td>
+<td>交付记录支持读取文字与下载文件。回写其他业务应用需要其连接器、身份与发送回执</td>
+</tr>
+<tr>
+<td>人如何监督</td>
+<td>面板显示来源、接单判断、派工与需人处理的事项。宿主控制执行器可用的环境</td>
+<td>同账户工作台集中查 Run、待办、交付与通知，普通团队交流保存在各自的会话</td>
+</tr>
+</tbody>
+</table></div>
+<p>只有在目标包含“外部讨论触发并推进委托”时，DSH 的 Thread、Mandate 和 Channel 才需要成为核心对象。若目标是单人提交材料并取得可信交付，目前已有从会议材料到结论、修订与日程草稿的复验样例。要把两者连起来，必须先确定哪类外部消息有权创建工作、哪类只补充材料，以及谁可以批准回写。<a href="https://github.com/deepseek-ai/dsh-superagent-prototype/blob/8c32a9dc5d72c033816c6a8110b37f40cf94fba4/docs/001-domain.md">DSH 领域模型</a> · <a href="https://github.com/deepseek-ai/dsh-superagent-prototype/blob/8c32a9dc5d72c033816c6a8110b37f40cf94fba4/docs/002-authorization.md">授权规则</a> · <a href="https://github.com/deepseek-ai/dsh-superagent-prototype/blob/8c32a9dc5d72c033816c6a8110b37f40cf94fba4/docs/007-architecture.md">实现与 Outbox</a></p>
+</section>
+<section id="review"><h2><small>08</small>设计确认与复验</h2>
+<ul><li><strong>负责人是否明确？</strong> 把相同目标分别交给编辑和研究员，检查任务中心的角色筛选、会话定位和各自的记忆。</li>
+<li><strong>依据是否足够？</strong> 对照原记录查看结论。分别尝试纯文字交付和文件交付，确认是否需要额外的人审或业务系统签收。</li>
+<li><strong>返工是否可追踪？</strong> 修订一份一般交付，刷新后检查会话中的原文、修改要求与新回复。重复提交同一请求号应返回同一任务。</li>
+<li><strong>重复工作是否可控？</strong> 打开日程草稿检查目标、负责人，决定何时运行、使用什么模型及如何获取下一期材料。需要跨群聊主动发现工作时，还需明确真实数据源与授权人。</li></ul>
+<p>本地验收覆盖协议、权限和交付恢复。真实模型协作质量由选用的模型、工作区工具与实际业务材料共同决定。<a href="acceptance.md">本次验证环境与结果</a></p>
+<p><strong>文档入口。</strong> 首次运行和 API 示例见<a href="../README.md">根目录说明</a>，建队与搜索见<a href="assistant-workspace.md">操作手册</a>，上线与回退见<a href="../deploy/README.md">部署手册</a>，历次实测条件见<a href="acceptance.md">验收记录</a>，前端规范见<a href="../DESIGN.md">界面设计</a>和<a href="../web_ui/frontend/README.md">开发指南</a>。</p>
+</section>
+<footer><a href="#top">返回顶部 ↑</a></footer></main></div></body></html>

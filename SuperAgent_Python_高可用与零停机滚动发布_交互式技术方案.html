@@ -82,7 +82,7 @@ p{max-width:60ch}.sidebar{transform:translateX(-100%);transition:transform .25s 
         <div class="cluster-pod" id="oldPod"><div class="pod-title"><span>API 副本 A</span><span class="pod-version">v0.1.0</span></div><div class="pod-status" id="oldPodStatus">Running · 持有待批会话</div><div class="pod-meta">session: s-demo-01 · queue: idle</div></div>
         <div class="cluster-pod" id="newPod"><div class="pod-title"><span>API 副本 B</span><span class="pod-version">v0.1.1</span></div><div class="pod-status" id="newPodStatus">Not created</div><div class="pod-meta">同一镜像配置 · 新 Agent 独立灰度</div></div>
       </div>
-      <div class="session-handoff"><div class="handoff-top"><strong id="sessionState">awaiting_permission</strong><span id="sessionOwner">副本 A</span></div><div class="handoff-path">tenant-a:alice / ticket-agent-v1 / s-demo-01 / workspace-w01</div></div>
+      <div class="session-handoff"><div class="handoff-top"><strong id="sessionState">awaiting_permission</strong><span id="sessionOwner">副本 A</span></div><div class="handoff-path">tenant-a:alice / project-assistant / s-demo-01 / workspace-w01</div></div>
       <div class="console-log" id="rollLog" aria-live="polite">$ 初始状态：A 收到报告发布审批请求
 $ PostgreSQL 已保存会话与工具调用，客户端保持 SSE 订阅</div>
       <div class="console-controls"><button id="rollPrev" aria-label="上一步">← 上一步</button><button class="primary" id="rollPlay">播放</button><button id="rollNext" aria-label="下一步">下一步 →</button><button id="rollReset">重置</button></div>
@@ -172,7 +172,7 @@ $ PostgreSQL 已保存会话与工具调用，客户端保持 SSE 订阅</div>
     <tr><td><b>SSE 暂存事件与游标</b></td><td>消息总线回放缓冲</td><td>历史消息 + event_cursor 衔接回放与实时流</td><td>缓冲有边界，不能当永久审计日志</td></tr>
     <tr><td><b>工作区绑定与随机标记</b></td><td>SQL binding + 工作区 .harness 标记</td><td>确认原卷身份；不一致则报错</td><td>备份 SQL 与卷时要保持引用一致</td></tr>
     <tr><td><b>上下文卸载、Skill、MCP 与文件</b></td><td>K8s workspace / PVC</td><td>按原 workspace_id 重挂并回读</td><td>必须实测另一节点重挂与并发关闭</td></tr>
-    <tr><td><b>工单更新与报告回执</b></td><td>扩展 SQL 表</td><td>重复操作返回同一回执；已提交产物才可下载</td><td>外部业务系统仍需自己的幂等契约</td></tr>
+    <tr><td><b>任务更新与报告回执</b></td><td>扩展 SQL 表</td><td>重复操作返回同一回执；已提交产物才可下载</td><td>外部业务系统仍需自己的幂等契约</td></tr>
     <tr><td><b>下载签名密钥</b></td><td>共享 HARNESS_DOWNLOAD_SECRET</td><td>A 签发、B 可验证；会话删除后拒绝</td><td>恢复环境需保留旧密钥并限制访问</td></tr>
   </tbody></table></div>
   <div class="state-layout" style="margin-top:16px">
@@ -191,7 +191,7 @@ path = f"artifacts/{session_id}/{sha256(data)}.md"
 </section>
 
 <section class="content-section" id="lifecycle">
-  <div class="section-head"><div><h2 class="section-title">跨副本会话生命周期</h2><p class="section-sub">以“副本 A 查询工单并请求发布报告，副本 B 完成审批”为例。点击任一步，核对实际接口、状态变化和发布约束。</p></div></div>
+  <div class="section-head"><div><h2 class="section-title">跨副本会话生命周期</h2><p class="section-sub">以“副本 A 查询委托并请求发布报告，副本 B 完成审批”为例。点击任一步，核对实际接口、状态变化和发布约束。</p></div></div>
   <h3 class="panel-title">一次审批的完整接力</h3>
   <div class="lifecycle-layout">
     <ol class="step-list" id="lifeSteps" aria-label="会话生命周期步骤" data-reveal></ol>
@@ -384,7 +384,7 @@ spec:
     <div class="metric-tile"><h3>会话是否继续</h3><p>按服务版本观察提交、队列等待、首事件、待批、拒绝、中断与完成。</p><code>chat_queue_wait<br>session_status<br>approval_wait<br>reply_usage</code></div>
     <div class="metric-tile"><h3>文件是否可信</h3><p>关注工作区创建与重挂、标记不匹配、卷用量、下载校验失败。</p><code>workspace_open_seconds<br>workspace_mount_mismatch<br>report_sha256_mismatch</code></div>
     <div class="metric-tile"><h3>依赖是否退化</h3><p>SQL 连接与事务、Redis 锁与队列、OIDC JWKS、模型和工具分别归因。</p><code>sql_errors<br>redis_bus_errors<br>oidc_validation_errors</code></div>
-    <div class="metric-tile"><h3>追踪是否关联</h3><p>沿用 owner、session、reply、operation_id 关联模型、审批、工单和报告。</p><code>现有日志字段<br>+ 原生 OTel TracingMiddleware</code></div>
+    <div class="metric-tile"><h3>追踪是否关联</h3><p>沿用 owner、session、reply、operation_id 关联模型、审批、任务和报告。</p><code>现有日志字段<br>+ 原生 OTel TracingMiddleware</code></div>
     <div class="metric-tile"><h3>门禁是否通过</h3><p>业务验收优先于固定数字。错误率、时延和容量阈值由基线压测与业务 SLO 确定。</p><code>不虚构生产 P95 / P99<br>不虚构可用性百分比</code></div>
   </div>
   <div class="table-wrap" style="margin-top:16px" data-reveal><table class="min-table"><thead><tr><th>发布观察点</th><th>继续条件</th><th>停止与回退条件</th><th>必要证据</th></tr></thead><tbody>
@@ -399,7 +399,7 @@ spec:
 <section class="content-section" id="checklist" data-static>
   <div class="section-head"><div><h2 class="section-title">上线验收清单</h2><p class="section-sub">按架构、发布、恢复和观测逐项人工签收。勾选只保存在当前浏览器，不代表自动化测试通过，也不替代生产发布审批。</p></div><span class="status-note">本机保存进度</span></div>
   <h3 class="panel-title">人工签收项</h3>
-  <div class="checks-shell" data-reveal><div class="checks-head"><strong>生产发布准备度</strong><span class="checks-count" id="checksCount">0 / 18 已签收</span></div><div class="progress-track" aria-hidden="true"><div class="progress-fill" id="progressFill"></div></div><p class="checks-help">建议将未完成项复制到发布工单，并为每一项附测试记录、日志或截图。</p><div class="checklist" id="checkItems"></div><div class="checks-actions"><button class="btn subtle small-btn" id="copyChecks">复制未完成项</button><button class="btn subtle small-btn" id="downloadChecks">导出验收 Markdown</button><button class="btn subtle small-btn" id="resetChecks">重置进度</button></div></div>
+  <div class="checks-shell" data-reveal><div class="checks-head"><strong>生产发布准备度</strong><span class="checks-count" id="checksCount">0 / 18 已签收</span></div><div class="progress-track" aria-hidden="true"><div class="progress-fill" id="progressFill"></div></div><p class="checks-help">建议将未完成项复制到发布记录，并为每一项附测试记录、日志或截图。</p><div class="checklist" id="checkItems"></div><div class="checks-actions"><button class="btn subtle small-btn" id="copyChecks">复制未完成项</button><button class="btn subtle small-btn" id="downloadChecks">导出验收 Markdown</button><button class="btn subtle small-btn" id="resetChecks">重置进度</button></div></div>
 </section>
 
 <section class="content-section" id="sources" data-static>
@@ -412,7 +412,7 @@ spec:
     <div class="source-card"><b>业务幂等与报告提交</b><code>src/super_agent/plugins.py:52-154</code><span>期望修订、操作回执、SQL 提交标记、文件回读与摘要。</span></div>
     <div class="source-card"><b>跨副本下载</b><code>src/super_agent/exports.py:84-155</code><span>60 秒 token、owner 与路径绑定、会话检查和内容验证。</span></div>
     <div class="source-card"><b>双副本集成测试</b><code>tests/test_service.py:84-200</code><span>A 提交，B 审批、拒绝或中断；A 签发，B 下载。</span></div>
-    <div class="source-card"><b>工作区故障测试</b><code>tests/test_workspace.py:27-94</code><span>缺卷恢复、半写失败、并发工单更新与回执。</span></div>
+    <div class="source-card"><b>工作区故障测试</b><code>tests/test_workspace.py:27-94</code><span>缺卷恢复、半写失败、幂等发布与回执。</span></div>
     <div class="source-card"><b>当前部署模板</b><code>deploy/api.yaml:1-36 · deploy/migration-job.yaml:1-18</code><span>双副本、readiness、Service 与独立迁移 Job。</span></div>
     <div class="source-card"><b>部署与恢复手册</b><code>deploy/README.md:1-20</code><span>上线步骤、跨节点验收、备份、恢复、回滚与观测。</span></div>
     <div class="source-card"><b>本地验收记录</b><code>docs/acceptance.md:3-56</code><span>测试证据、工作区容量样本和仍未覆盖的生产环境项。</span></div>
@@ -525,7 +525,7 @@ $$('[data-arch]').forEach(button=>button.addEventListener('click',()=>{
 
 const lifecycle=[
  {short:'提交到副本 A',title:'提交到副本 A',desc:'客户端通过 POST /chat/ 提交输入，服务返回 queued 和 queue_item_id。普通输入在持久化前可以安全重试；一旦受理，后续按会话状态判断结果。',method:'POST /chat/ → queued + queue_item_id',tip:'客户端保存 queue_item_id，不把 HTTP 超时直接等同于未受理',source:'README.md:42-49；tests/test_service.py:94-99'},
- {short:'Redis 协调执行',title:'Redis 协调同会话执行',desc:'生产副本共享 RedisMessageBus。会话锁、持久 FIFO、唤醒和取消信号让另一实例能参与同一会话，而不是依赖 A 的进程内队列。',method:'RedisMessageBus(connection_pool=pool)',tip:'Redis 的持久化、故障切换、内存与回放窗口必须单独验收',source:'src/super_agent/app.py:61-67；enterprise-harness-plan.md:147-153'},
+ {short:'Redis 协调执行',title:'Redis 协调同会话执行',desc:'生产副本共享 RedisMessageBus。会话锁、持久 FIFO、唤醒和取消信号让另一实例能参与同一会话，而不是依赖 A 的进程内队列。',method:'RedisMessageBus(connection_pool=pool)',tip:'Redis 的持久化、故障切换、内存与回放窗口必须单独验收',source:'src/super_agent/app.py:61-67；deploy/README.md'},
  {short:'载入状态与卷',title:'载入原会话与原工作区',desc:'服务按 owner、agent_id、session_id 读取 SessionConfig，再按保存的 workspace_id 打开工作区。SQL 与卷内随机标记一致才允许继续。',method:'storage.get_session → manager.get_workspace',tip:'恢复历史与恢复文件是两条独立链路，必须都成功',source:'src/super_agent/workspaces.py:83-112；src/super_agent/exports.py:18-22'},
  {short:'推理与待批',title:'ReAct 执行到权限确认点',desc:'查询工具只读放行，publish_report 进入权限决策。需要确认时，框架保存 reply_id、原始 tool_call 和 awaiting_permission，客户端通过 SSE 获得审批请求。',method:'WorkspaceTools.list_tools → REQUIRE_USER_CONFIRM',tip:'待批状态落库后才具有跨副本恢复基础',source:'src/super_agent/plugins.py:52-64；tests/test_service.py:99-110'},
  {short:'副本 B 读取',title:'副本 B 读取同一待批调用',desc:'B 使用同一 owner、Agent 和 Session 查询状态与消息，拿到未修改的 reply_id 和 tool_call。篡改参数或伪造建议规则会被拒绝。',method:'GET /status + GET /messages',tip:'客户端必须保留原调用对象，不自行重组一个相似请求',source:'tests/test_service.py:99-156'},
@@ -545,7 +545,7 @@ $('#lifePrev').addEventListener('click',()=>renderLife(lifeIndex-1));$('#lifeNex
 
 const scenarios={
  approval:{title:'待批时副本退出',badge:'可跨副本继续',badgeClass:'ok',desc:'权限请求已持久化时，另一副本可以读取 awaiting_permission 和原始工具调用。客户端无需新建会话。',flow:['A 持久化待批状态','A 退出或连接断开','B 读取同一会话','B 确认并继续'],action:'重新读取会话状态和消息；保留原 reply_id 与 tool_call，再提交确认结果。',evidence:'tests/test_service.py:84-200',note:'仅已持久化的待批状态可以这样恢复；未落库的模型流和局部执行现场不在保证范围内。'},
- sse:{title:'SSE 连接中断',badge:'重连续读',badgeClass:'ok',desc:'连接中断不直接代表任务失败。历史消息已经持久化，暂存事件可按游标回放，任务状态通过独立接口查询。',flow:['读取 messages','读取 status','按 event_cursor 重连','消息与事件去重'],action:'先查队列、状态和历史，不要立刻重发 prompt；使用支持 Bearer token 的流式客户端。',evidence:'README.md:44-49；enterprise-harness-plan.md:106-117',note:'原 TCP 连接与未提交 token 不恢复。回放窗口有边界，长期审计交给批准的日志系统。'},
+ sse:{title:'SSE 连接中断',badge:'重连续读',badgeClass:'ok',desc:'连接中断不直接代表任务失败。历史消息已经持久化，暂存事件可按游标回放，任务状态通过独立接口查询。',flow:['读取 messages','读取 status','按 event_cursor 重连','消息与事件去重'],action:'先查队列、状态和历史，不要立刻重发 prompt；使用支持 Bearer token 的流式客户端。',evidence:'README.md:44-49；docs/bot-design.html#runs',note:'原 TCP 连接与未提交 token 不恢复。回放窗口有边界，长期审计交给批准的日志系统。'},
  volume:{title:'工作区卷不可用',badge:'阻止写入',badgeClass:'bad',desc:'SQL 绑定与原卷随机标记不匹配时，服务明确报错，避免把空目录当成恢复成功并覆盖历史引用。',flow:['读取 workspace binding','检查原卷标记','暂停会话写工具','恢复原 PVC 并复核'],action:'保留会话，按 workspace_id 找回原卷；恢复后核对卸载引用、报告长度与 SHA-256。',evidence:'src/super_agent/workspaces.py:83-112；tests/test_workspace.py:27-46',note:'不能通过创建同名空卷“修复”。会话删除和卷回收也要按保留期与引用关系处理。'},
  timeout:{title:'写工具响应超时',badge:'先核实再重试',badgeClass:'warn',desc:'下游可能已执行但响应丢失。当前示例用 owner、session、参数生成操作号并保存唯一回执；真实外部系统需要同样的幂等或查单能力。',flow:['记录 operation_id','查询本地回执','向下游查单','返回原结果或人工核实'],action:'优先用原操作号查询结果。下游无查单能力时显示“需核实”，由业务人员决定后续动作。',evidence:'src/super_agent/plugins.py:111-141；tests/test_workspace.py:77-94',note:'HTTP 超时不是“未执行”的证明。不能假设数据库事务会回滚外部支付、消息或文件副作用。'},
  backend:{title:'SQL 或 Redis 异常',badge:'副本不就绪',badgeClass:'bad',desc:'当前 /readyz 在 2 秒内检查扩展表与消息总线，异常返回 503。路由应摘除异常副本，但不能牺牲数据一致性继续写入。',flow:['依赖检查失败','readiness 返回 503','网关停止新流量','恢复依赖并验证会话'],action:'区分 SQL、Redis、网络与身份故障；保留错误日志，依赖恢复后执行待批、队列和下载复核。',evidence:'src/super_agent/app.py:148-157；deploy/api.yaml:22-27',note:'探针超时不等于数据已损坏，也不等于在途任务已收尾。生产需要依赖高可用与容量告警。'}

@@ -15,17 +15,17 @@
 - **卷缺失**。服务比较 SQL 记录和原卷标记。保留出错会话，按 workspace_id 找回原卷；恢复挂载后重开工作区并校验历史引用。K8s 模板保留 PVC。确认保留期和引用关系后由存储运维统一回收。
 - **备份和恢复**。将 PostgreSQL、Redis 的持久化状态、工作区卷与签名材料安排在一致的恢复点。先在恢复环境停止接单和调度，再恢复数据、工作区与旧密钥，用原会话检查审批、报告与历史。SQLite 本地验收在所有进程关闭后复制数据库、目录和签名文件，独立启动并复核文件摘要。
 - **升级与回滚**。保留旧镜像、依赖锁、Agent 配置、插件及数据库迁移版本。用新配置创建独立 Agent 做灰度，旧会话继续通过原 Agent ID 处理。回滚先将新流量切回兼容版本；涉及不兼容数据库变更时在隔离恢复环境验证快照恢复，不自动降级共享数据库。
-- **观测**。以 owner、session、reply 和 operation_id 关联审批、用量、报告与工单更新。原生预算是单回复预算；租户账期收费与硬额度需要对接已有模型网关。开启原生 OTel 导出前在 Collector 配置允许导出的字段，避免把用户消息、工具参数或结果正文送入通用日志。
+- **观测**。以 owner、session、reply 和 operation_id 关联审批、用量、报告与任务事件。原生预算是单回复预算；租户账期收费与硬额度需要对接已有模型网关。开启原生 OTel 导出前在 Collector 配置允许导出的字段，避免把用户消息、工具参数或结果正文送入通用日志。
 
 生产环境默认关闭长任务受理（`HARNESS_CORE_RUNS`）。若需要在多个 API 副本上开启，请先为所有副本挂载相同的持久化作业目录，并验证文件锁与故障接管。配置和恢复要求见[通用 Agent 与长任务](../README.md#通用-agent-与长任务)。
+
+通用助手会话默认持续执行到交付，没有任务级的 token 预算（`HARNESS_RUN_POLICY=autonomous`）。需要硬额度的部署应设为 `capped`、显式写出 `HARNESS_RUN_*` 预算，或在与模型网关对接的租户额度上执行上限。模型窗口由上下文引擎按模型路由管理，整份长回执保存在 `HARNESS_DATA_DIR/core-runs/observations`；`HARNESS_CONTEXT_ENGINE=false` 可回到框架自带的压缩，不需要数据库变更。
 
 Docker 单机试点可使用 `uv sync --frozen --extra docker`，设置 HARNESS_WORKSPACE=docker，并让 Docker 守护进程和 API 看到相同的持久根目录。节点本地目录需要固定调度或配套的存储恢复流程。
 
 
-## 团队委托的部署与对账
+## 助理委托与日程
 
-先备份 SQL 数据和 `HARNESS_DATA_DIR/core-runs`，执行 `uv run --frozen python -m super_agent.migrate`。迁移新增 `harness_team_receipt` 和 `harness_agent_avatar`。确认所有副本运行兼容版本并访问相同作业目录，再同时启用 `HARNESS_CORE_RUNS` 与 `HARNESS_TEAM_RUNS`。回退时先关闭团队开关；现有团队任务仍由兼容版本处理至结清。生产集群的 PVC 和工作区权限应以目标环境的测试结果为准。
+使用 `HARNESS_CORE_RUNS=true` 开启新委托。OpenAPI 的 `x-harness.role_delegation` 表示支持角色原会话跟进。升级全部 API 副本后再更新前端；升级前结清需要旧来源重新授权的任务。保留 SQL 数据、工作区卷、签名密钥和 `HARNESS_DATA_DIR/core-runs`，以便查阅既有交付或恢复在途执行。停用新委托后仍可查询与下载已有结果。
 
-默认每个 API 同时执行最多 4 个成员（`HARNESS_TEAM_CONCURRENCY`）。单次模型调用最长 180 秒（`HARNESS_TEAM_CALL_TIMEOUT`），父委托从受理至批准最多 7 天（`HARNESS_TEAM_TIMEOUT`，单位秒）。父任务用量含两名成员，预算不足可从会话追加。日志与 `GET /runs/{id}` 的成员操作号、状态、尝试和时间用于核查。
-
-失去模型回执时，调用进入 `unknown`，保留预留预算。先在原会话点“重新核对回执”查询迟到回执。如果只有供应商账单，由拥有该任务且具备 `harness.admin` 的操作员向 `POST /runs/{id}/assignments/{role}/ledger` 提交原 `operation`、可复查的账单 `reference`、`model_calls`（0 或 1）、`input_tokens`、`output_tokens` 和 `cache_input_tokens`。再执行 `recheck` 结算。账单只能结清费用；需要成果时由用户重新派发该成员。取消中的委托在结清后终止。
+日程由单一调度所有者执行。配置 `HARNESS_SCHEDULER=true` 的实例可从任务创建日程，复核新日程的模型、权限和材料访问范围。配置详情见[运行设置](../README.md)。
