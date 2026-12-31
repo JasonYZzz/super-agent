@@ -22,6 +22,7 @@ class Worker(BaseSettings):
     key: SecretStr = Field(min_length=32)
     local_token: SecretStr | None = None
     host_url: str | None = None
+    project_id: str | None = Field(default=None, pattern="^[a-f0-9]{32}$")
     host_token: SecretStr | None = None
     pairing: str | None = Field(default=None, pattern="^[0-9a-f]{32}$")
 
@@ -58,11 +59,15 @@ async def identify(local, inbox):
     return Peer.model_validate(peer).model_dump()
 
 
-async def tick(local, host, inbox, pairing):
+async def tick(local, host, inbox, pairing, project_id=None):
     identity = await identify(local, inbox)
     base = "/workbench/devices/" + pairing
     batch = (await host.post(base + "/poll", json=identity)).raise_for_status().json()
     for q in batch["questions"]:
+        if q.get("project_id") != project_id:
+            raise ValueError("Unexpected peer project")
+        if not q.get("can_answer", True):
+            continue
         if not re.fullmatch("[0-9a-f]{64}", q["id"]):
             raise ValueError("Invalid question")
         response = await local.post(
@@ -107,7 +112,7 @@ async def main():
         ) as host:
             while True:
                 try:
-                    await tick(local, host, cfg.inbox, cfg.pairing)
+                    await tick(local, host, cfg.inbox, cfg.pairing, cfg.project_id)
                 except httpx.TransportError:
                     logging.getLogger(__name__).warning("Peer unavailable. Will reconnect.")
                 await asyncio.sleep(4)

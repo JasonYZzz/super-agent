@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, update
 
 from ..run_credentials import contains_credential
+from . import decisions
 from .dispatch import enabled
 from .routing import Control, Draft, GroupEdit, Send, Stop
 from .service import admit, attach, cancel, configure, control
@@ -76,6 +77,22 @@ def group_routes(core, worker):
             "groups": core.cfg.group_mode
             if enabled(core.cfg, request.state.principal.owner)
             else "off",
+            "multi_bot": {
+                "protocol": 1, "mode": core.cfg.multi_bot_mode,
+                "snapshots":bool(core.cfg.multi_bot_snapshots and core.cfg.multi_bot_mode=="on"
+                    and core.cfg.group_mode=="on" and core.cfg.group_assignments and core.cfg.group_code_source
+                    and core.cfg.workspace=="local" and core.cfg.environment=="local"
+                    and request.state.principal.admin),
+                "knowledge":core.cfg.multi_bot_knowledge and core.cfg.multi_bot_mode=="on",
+                "projects":core.cfg.multi_bot_projects and core.cfg.multi_bot_mode in {"on","drain"},
+                "handoff":core.cfg.multi_bot_handoff and core.cfg.multi_bot_mode=="on",
+                "operations":core.cfg.multi_bot_operations,
+                "channels":core.cfg.multi_bot_channels and request.state.principal.admin,
+                "sharing":core.cfg.multi_bot_sharing and bool(request.state.principal.tenant),
+                "device_tokens":core.cfg.multi_bot_device_tokens and core.cfg.group_remote and request.state.principal.admin,
+                "write": core.cfg.multi_bot_mode == "on",
+                "actions": core.cfg.multi_bot_mode in {"on","drain"},
+            },
             "group_protocol": 1,
             "max_members": 32,
             "collaboration": 1,
@@ -488,6 +505,7 @@ def group_routes(core, worker):
     from .collaboration import collaboration_routes
     from .items import item_routes
 
+    decisions.routes(router,core,viewer)
     collaboration_routes(router, core, worker, viewer)
     bot_routes(router, core, worker, viewer)
     item_routes(router, core, worker, viewer)

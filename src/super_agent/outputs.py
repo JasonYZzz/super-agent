@@ -5,9 +5,10 @@ import hashlib
 import json
 from pathlib import Path
 
+from .delegations.protocol import releasable
 from .projects import inventory, output_ref
 from .records import receipt
-from .run_files import delivery_path
+from .run_files import delivery_path, digest
 
 MAX_TEXT = 8 * 1024 * 1024
 
@@ -94,6 +95,8 @@ class ConversationOutputs:
 
     async def prepare(self, source, suffix):
         current = await self.tools.active()
+        if not releasable(current["data"]):
+            raise ValueError("等待成员回执后再发布文件")
         baseline = current["data"].get("revision_source")
         if source and (not baseline or source != "output/" + baseline["ref"]):
             raise ValueError("请先用 read_source 从头读取原报告，设置 for_revision=true")
@@ -140,6 +143,12 @@ class ConversationOutputs:
 
 async def verify_outputs(core, row):
     """Check committed bytes again before either completion path reports success."""
+    result = row["data"].get("result") or {}
+    if result.get("kind") == "workspace":
+        for path, expected in result["files"].items():
+            target = delivery_path(core, row, path, expected)
+            if await asyncio.to_thread(digest, target) != expected:
+                raise ValueError("交付快照已改变")
     outputs = row["data"].get("outputs", [])
     if not outputs:
         return

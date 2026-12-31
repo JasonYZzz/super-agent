@@ -1,5 +1,6 @@
 """Owned bot preferences, private home sessions and portable role definitions."""
 
+import re
 import time
 from datetime import UTC, datetime
 from typing import Literal
@@ -18,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..delegations.runtimes import Probe, preflight
 from ..records import insert_once, memory_notes
 from ..run_credentials import contains_credential
 from .routing import Command
@@ -49,6 +51,21 @@ class Manifest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     system_prompt: str = Field(max_length=16000)
     responsibility: str = Field(default="", max_length=1000)
+
+
+def private_role(doc):
+    # Portable definitions must not carry a local identity, home directory or credential.
+    text = f"{doc.name}\n{doc.responsibility}\n{doc.system_prompt}"
+    return contains_credential(text) or bool(
+        re.search(
+            r"(?i)(?:/(?:Users|home|root)/|[a-z]:[\\/]Users[\\/]|~[/\\]|"
+            r"\$(?:HOME|\{HOME\})|%USERPROFILE%|"
+            r"[\w.+-]+@[\w.-]+\.[a-z]{2,}|"
+            r"(?:user_?id|credential_?id|login|password|token|api[_-]?key|secret)[\"']?\s*[:=：]\s*\S|"
+            r"\bBearer\s+\S+|-----BEGIN [A-Z ]*PRIVATE KEY-----)",
+            text,
+        )
+    )
 
 
 class ImportRole(Command):
@@ -164,6 +181,19 @@ async def review_due(core, now):
 def bot_routes(router, core, worker, viewer):
     engine = core.store.engine
 
+    @router.post("/bot-runtimes/preflight")
+    async def probe_runtimes(request: Request, body: list[Probe]):
+        viewer(request, True)
+        if not (
+            request.state.principal.admin and core.cfg.environment == "local"
+            and core.cfg.multi_bot_mode == "on" and core.cfg.multi_bot_runtime_probe
+        ):
+            raise HTTPException(403, "runtime_probe_disabled")
+        if not 1 <= len(body) <= 20:
+            raise HTTPException(422, "invalid_roster")
+        async with core.bus.acquire_lock("bot-runtime-probes", ttl_secs=30):
+            return await preflight(body)
+
     @router.get("/bots/{aid}")
     async def get_bot(request: Request, aid: str):
         owner = viewer(request)
@@ -183,7 +213,7 @@ def bot_routes(router, core, worker, viewer):
             "system_prompt": bot.data.system_prompt,
             "role": bot.data.chat_config.invite_config.invite_description,
             "version": profile["version"] if profile else 0,
-            "preferences": {k: v for k, v in prefs.items() if k != "review_revisions"},
+            "preferences": {k: v for k, v in prefs.items() if k not in {"review_revisions", "authorization_version"}},
             "workspace": core.cfg.workspace,
             "global_pause": "*" in await paused_ids(core, owner),
             "recent": recent,
@@ -212,6 +242,13 @@ def bot_routes(router, core, worker, viewer):
                 **row["data"],
                 **body.model_dump(mode="json", exclude={"request_id", "version"}),
             }
+            # Editing a default model or reminder must not revoke work already admitted.
+            if body.paused != row["data"].get("paused", False) or body.permission != row[
+                "data"
+            ].get("permission", "default"):
+                data["authorization_version"] = body.version + 1
+            else:
+                data["authorization_version"] = row["data"].get("authorization_version", row["version"])
             if data["review_days"] != row["data"].get("review_days"):
                 data["next_review"] = time.time()
                 data.pop("review_revisions", None)
@@ -303,7 +340,7 @@ def bot_routes(router, core, worker, viewer):
             system_prompt=a.data.system_prompt,
             responsibility=a.data.chat_config.invite_config.invite_description or "",
         )
-        if contains_credential(doc.model_dump_json()):
+        if private_role(doc):
             raise HTTPException(422, "private_credential")
         return doc
 
@@ -311,7 +348,7 @@ def bot_routes(router, core, worker, viewer):
     async def load(request: Request, body: ImportRole):
         owner = viewer(request, True)
         role = body.manifest
-        if not role.name.strip() or contains_credential(role.model_dump_json()):
+        if not role.name.strip() or private_role(role):
             raise HTTPException(422, "private_credential")
         async with AsyncSession(engine) as db, db.begin():
             conn = await db.connection()

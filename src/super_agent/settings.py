@@ -14,6 +14,19 @@ class PluginSettings(BaseModel):
     python: Path
 
 
+class RuntimeLauncher(BaseModel):
+    """Operator-installed, independently sandboxed wrapper. Never supplied by a chat."""
+
+    model_config = ConfigDict(extra="forbid")
+    executable: Path
+    version: str
+    model: str
+    effort: str | None = None
+    authenticated: bool = False
+    isolated: bool = False
+    environment: dict[str, SecretStr] = Field(default_factory=dict)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="HARNESS_", extra="ignore")
 
@@ -40,10 +53,32 @@ class Settings(BaseSettings):
     team_timeout: int = Field(default=7 * 86400, gt=0)
     team_call_timeout: int = Field(default=180, gt=0)
     team_concurrency: int = Field(default=4, ge=2, le=64)
+    multi_bot_member_tokens: int = Field(default=0, ge=0)
+    multi_bot_member_calls: int = Field(default=0, ge=0)
+    multi_bot_call_timeout: int = Field(default=900, ge=1)
+    multi_bot_root_timeout: int = Field(default=0, ge=0)
+    multi_bot_knowledge: bool = False
+    multi_bot_device_tokens: bool = False
+    multi_bot_snapshots: bool = False
+    multi_bot_runtime_probe: bool = False
+    multi_bot_launchers: dict[Literal["kimi", "codex", "claude"], RuntimeLauncher] = Field(
+        default_factory=dict
+    )
+    multi_bot_cost_alerts: dict[str, float] = Field(default_factory=dict)
+    multi_bot_projects: bool = False
+    multi_bot_handoff: bool = False
+    multi_bot_sharing: bool = False
+    multi_bot_channels: bool = False
+    multi_bot_meetings: bool = False
+    multi_bot_teams: bool = False
+    multi_bot_operations: bool = False
+    multi_bot_project_concurrency: int = Field(default=4, ge=1, le=64)
+    multi_bot_model_concurrency: int = Field(default=4, ge=1, le=64)
+    multi_bot_mode: Literal["off", "observe", "on", "drain"] = "off"
     group_mode: Literal["off", "readonly", "on"] = "off"
     group_automations: bool = False
     group_sharing: bool = False
-    group_connectors: list[Literal["slack","github","linear","google","webhook"]] = []
+    group_connectors: list[Literal["slack", "github", "linear", "google", "webhook"]] = []
     group_remote: bool = False
     group_relay: bool = True
     group_assignments: bool = True
@@ -125,9 +160,7 @@ class Settings(BaseSettings):
         if self.workspace == "local" and self.grants_file:
             raise ValueError("cross-owner sharing requires isolated workspaces")
         if not self.context_target_ratio < self.context_trim_ratio < self.context_compress_ratio:
-            raise ValueError(
-                "context ratios must satisfy target < trim < compress"
-            )
+            raise ValueError("context ratios must satisfy target < trim < compress")
         return self
 
     @property

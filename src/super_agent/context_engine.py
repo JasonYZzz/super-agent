@@ -496,14 +496,26 @@ class ContextEngine(MiddlewareBase):
         )
         if generation is None:
             return None, start
-        try:
-            response = await model.generate_structured_output(
+
+        async def generate():
+            return await model.generate_structured_output(
                 messages=[
                     SystemMsg(name="system", content=SUMMARY_ROLE),
                     *summary_input(record, start, cut, self.text, self.prompt(config)),
                 ],
                 structured_model=config.summary_schema,
             )
+
+        try:
+            if self.run and self.run["data"].get("delegation"):
+                from .delegations.meter import worker_call
+
+                response = await worker_call(
+                    self.core, self.run, "context-summary", str(generation),
+                    model.context_size, generate,
+                )
+            else:
+                response = await generate()
             summary = config.summary_template.format(**response.content)
         except asyncio.CancelledError:
             await self.store.fail(self.owner, self.session_id, generation)

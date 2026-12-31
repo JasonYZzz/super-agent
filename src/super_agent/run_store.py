@@ -49,9 +49,14 @@ class RunStore:
             stmt = insert_once(runs, values, conn.dialect.name).returning(runs.c.id)
             accepted = (await conn.execute(stmt)).scalar_one_or_none()
             if accepted:
+                if ref := values["data"].get("delegation"):
+                    from .delegations.store import link
+
+                    await link(conn, values, ref)
                 if values["data"].get("item_link"):
                     from .groups.items import link_run
-                    await link_run(conn,values)
+
+                    await link_run(conn, values)
                 source = values["data"].get("source_event")
                 if source:
                     # Serialize acceptance with policy edits, also on SQLite.
@@ -92,6 +97,38 @@ class RunStore:
     ):
         now = time.time()
         data = dict(row["data"], **changes, detail=detail)
+        if data.get("delegation") and len(data.get("supplements", [])) > len(
+            row["data"].get("supplements", [])
+        ):
+            data.pop("member_report", None)
+        if data.get("collaboration") and len(data.get("supplements", [])) > len(
+            row["data"].get("supplements", [])
+        ):
+            plan = dict(
+                data["collaboration"],
+                phase="waiting_members",
+                review_id=None,
+                command={"action": "supplement", "actor": "owner"},
+                version=data["collaboration"]["version"] + 1,
+            )
+            plan.pop("partial", None)
+            plan.pop("resolution", None)
+            data.update(collaboration=plan, review_sent=None, review_input=None)
+        if (state in {"verifying", "succeeded"} or "outputs" in changes) and data.get("collaboration"):
+            from .delegations.protocol import releasable
+
+            if not releasable(data):
+                raise HTTPException(409, "协作结果尚未复核")
+            plan = data["collaboration"]
+            if state == "succeeded" and plan.get("partial"):
+                gaps = [s for s in plan["steps"] if s["state"] not in {"accepted", "notified"}]
+                data["result"] = dict(
+                    data["result"],
+                    quality="partial",
+                    missing=[
+                        {"id": s["id"], "name": s["name"], "reason": s["state"]} for s in gaps
+                    ],
+                )
         if state in TERMINAL:
             data.pop("credential_envelope", None)
         if data["request"].get("conversation"):
@@ -100,7 +137,7 @@ class RunStore:
                 dialogue.append({"role": "user", "text": data["supplements"][-1]})
             elif (
                 state == "waiting_user"
-                and data.get("reason") not in {None, "budget", "approval"}
+                and data.get("reason") not in {None, "budget", "approval", "members"}
                 and (row["state"] != state or row["data"].get("reason") != data.get("reason"))
             ):
                 dialogue.append({"role": "assistant", "text": detail})
@@ -113,6 +150,10 @@ class RunStore:
         # A report publication and the corresponding version edge commit together.
         scope = self.engine.begin() if transaction is None else nullcontext(transaction)
         async with scope as conn:
+            if data.get("collaboration") and ("usage" in changes or state in TERMINAL):
+                from .delegations.meter import totals
+
+                data["leader_usage"] = await totals(conn, row, leader=True)
             if (
                 verify_source
                 and data.get("source_event")
@@ -133,6 +174,28 @@ class RunStore:
             )
             if not changed.rowcount:
                 return None
+            if data.get("collaboration") and len(data.get("supplements", [])) > len(
+                row["data"].get("supplements", [])
+            ):
+                from .delegations.store import snapshot
+
+                await snapshot(conn, row, data["collaboration"])
+            if state == "succeeded" and data.get("collaboration"):
+                from .delegations.store import publish
+
+                await publish(conn, row, data)
+            if data.get("project_job") and state in TERMINAL | {"running","waiting_user","waiting_reconciliation"}:
+                from .delegations.workspace import finish_worker
+                await finish_worker(conn,row,state,data)
+            if data.get("delegation") and state in TERMINAL | {
+                "waiting_user",
+                "waiting_reconciliation",
+            }:
+                await conn.execute(
+                    update(runs)
+                    .filter_by(id=data["delegation"]["root"], owner=row["owner"])
+                    .values(next_check=now)
+                )
             if not silent:
                 await self.event(conn, row["id"], seq, state, event_detail or detail, now)
         return dict(row, state=state, data=data, version=seq, updated=now)

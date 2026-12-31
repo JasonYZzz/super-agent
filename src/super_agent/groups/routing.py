@@ -18,6 +18,7 @@ class Command(BaseModel):
 class Member(BaseModel):
     agent_id: str
     model: ChatModelConfig
+    inherit: bool = False
     paused: bool = False
 
 

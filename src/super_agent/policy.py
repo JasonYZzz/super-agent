@@ -73,6 +73,7 @@ def assess_completion(
     continuations=0,
     repeats=0,
     limit=2,
+    collaboration_ready=True,
 ):
     """Whether a finished round delivered, may safely continue, or has nothing left to try.
 
@@ -80,6 +81,8 @@ def assess_completion(
     ``progress`` whether the round did new work, ``answer`` whether it ended in text or media,
     ``idle`` the idle rounds before this one, ``segments`` the cut answers already kept.
     """
+    if not collaboration_ready:
+        return INCOMPLETE
     stop = finished in {"exceed_max_iters", "length"}
     plain_delivery = not owed and answer
     if policy["name"] == CAPPED:

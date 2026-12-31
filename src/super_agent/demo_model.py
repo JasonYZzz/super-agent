@@ -193,7 +193,40 @@ class DemoModel(ChatModelBase):
             for tool in kwargs.get("tools") or []
             if not only or tool.get("function", {}).get("name") in only
         ]
-        if messages and messages[0].get_text_content().startswith("group-discussion-v1"):
+        offered = {f.get("name") for f in functions}
+        last = next((msg.get_text_content() for msg in reversed(messages) if msg.role=="user"),"")
+        if "delegate_work" in offered and last.startswith("镜湖交还 "):
+            if "delegate_work" in results:
+                item=TextBlock(text="正在等待验收。")
+            else:
+                item=call("delegate_work",tasks=[json.loads(last.split(" ",1)[1])])
+        elif "report_work" in offered and last.startswith("镜湖文件"):
+            if "read_project_file" not in results:
+                item=call("read_project_file",path="fix.md")
+            elif "edit_project_file" not in results and "edit_project_file" in offered:
+                item=call("edit_project_file",path="fix.md",text="reviewed patch")
+            elif "report_work" not in results:
+                item=call("report_work",decision="answer",text="镜湖文件已核对",limitations="未实测")
+            else:
+                item=TextBlock(text="完成文件检查。")
+        elif "delegate_work" in offered and last.startswith("请复核以下成员回执") and "镜湖文件" in last:
+            item=TextBlock(text="已核对镜湖文件的差异，未实测。")
+        elif "delegate_work" in offered and last.startswith("镜湖离线演练 "):
+            if "delegate_work" in results:
+                item=TextBlock(text="已分派，正在等待三位成员。")
+            else:
+                item=call("delegate_work",tasks=[
+                    {"agent_id":aid,"goal":"镜湖样例 "+str(i),"requires_approval":i==2}
+                    for i,aid in enumerate(last.split()[1:])])
+        elif "report_work" in offered and last.startswith("镜湖样例 "):
+            if "report_work" in results:
+                item=TextBlock(text="已提交样例检查。")
+            else:
+                item=call("report_work",decision="answer",text=last+" 核对完成。",
+                          evidence="离线样本",limitations="尚未实测")
+        elif "delegate_work" in offered and last.startswith("请复核以下成员回执") and "镜湖样例" in last:
+            item=TextBlock(text="三份镜湖样例均已核对，尚未实测。")
+        elif messages and messages[0].get_text_content().startswith("group-discussion-v1"):
             payload = json.loads(messages[-1].get_content_blocks("text")[0].text)
             request = payload["request"]
             if payload["answer"]:

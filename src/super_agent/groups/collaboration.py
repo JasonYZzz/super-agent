@@ -11,6 +11,7 @@ from ..run_credentials import contains_credential
 from .routing import Command, Draft, resolve
 from .store import (
     command,
+    digest,
     emit,
     one,
     posts,
@@ -34,7 +35,7 @@ REPLY_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
-                "decision": {"type": "string", "enum": ["answer", "decline"]},
+                "decision": {"type": "string", "enum": ["answer", "decline", "insufficient"]},
                 "text": {"type": "string"},
             },
             "required": ["decision", "text"],
@@ -212,7 +213,12 @@ def recipients(row, t, text, request):
 
 async def finish_public(conn, core, row, t, text, info, request=None, manual=0):
     root = await one(conn, roots, id=t["post"])
-    if not root or not root["data"]["enabled"] or t["detail"].get("kind") in ("summary", "receipt"):
+    if (
+        info.get("proposal")
+        or not root
+        or not root["data"]["enabled"]
+        or t["detail"].get("kind") in ("summary", "receipt")
+    ):
         if request or manual:
             raise HTTPException(409, "relay_disabled")
         return await transition(conn, t, "completed", text=text, extra=info)
@@ -342,34 +348,81 @@ async def settle_summary(conn, row, plan):
         evidence = {}
         missing = {}
         results = (
-            await conn.execute(select(turns).filter_by(post=pid).order_by(turns.c.updated))
+            await conn.execute(
+                select(turns).filter_by(post=pid).order_by(turns.c.updated, turns.c.id)
+            )
         ).mappings()
         for r in results:
-            if r["detail"].get("kind") != "summary" and (
+            if r["detail"].get("kind") not in {"summary", "receipt"} and (
                 not data["until"] or r["updated"] <= data["until"]
             ):
-                evidence[r["session"]] = r
+                evidence.setdefault(r["session"], []).append(r)
         accepted = []
+        responded = 0
         for mid in data["required"]:
-            r = evidence.get(mid)
-            if r and r["state"] == "completed" and r["text"]:
-                accepted.append(
-                    {
-                        "id": r["id"],
-                        "version": r["version"],
-                        "name": r["member"]["name"],
-                        "text": r["text"][:3000],
-                    }
-                )
+            if not member(row, mid):
+                missing[mid] = "unavailable"
+            elif mid not in evidence:
+                missing[mid] = "absent"
             else:
-                missing[mid] = r["state"] if r else "absent"
-        if missing and data["until"] > time.time():
+                for r in evidence[mid]:
+                    decision = r["detail"].get("decision")
+                    if r["detail"].get("proposal"):
+                        missing[mid] = "proposal"
+                        continue
+                    if r["state"] != "completed" or not (r["text"] or "").strip():
+                        missing[mid] = r["state"] if r["state"] != "completed" else "empty"
+                        continue
+                    responded += 1
+                    if decision in {"decline", "insufficient"}:
+                        missing[mid] = decision
+                        continue
+                    accepted.append(
+                        {
+                            "id": r["id"],
+                            "version": r["version"],
+                            "name": r["member"]["name"],
+                            "text": r["text"],
+                            "length": len(r["text"]),
+                            "digest": digest(r["text"]),
+                        }
+                    )
+        if (
+            missing
+            and data["until"] > time.time()
+            and any(
+                reason not in {"decline", "insufficient", "unavailable"}
+                for reason in missing.values()
+            )
+        ):
             return
-        data["missing"] = missing
-        data["selected"] = [{"id": r["id"], "version": r["version"]} for r in accepted]
+        data.update(missing=missing, responded=responded, accepted=len(accepted))
+        data["selected"] = [
+            {k: r[k] for k in ("id", "version", "length", "digest")} for r in accepted
+        ]
         if missing and not data["allow_missing"]:
             state = "incomplete"
         else:
+            # The caller holds the room lock. Different request IDs for the same
+            # reviewer and frozen evidence share one live or completed publication.
+            snapshot = digest([row["revision"], target["id"], data["selected"], missing])
+            data["snapshot"] = snapshot
+            previous = await conn.execute(
+                select(summaries.c.data).filter_by(post=pid, owner=plan["owner"], state="submitted")
+            )
+            for old in previous.scalars():
+                if old.get("snapshot") != snapshot:
+                    continue
+                op = await one(conn, turns, id=old["operation"], post=pid)
+                if op and op["state"] not in {"failed", "canceled", "revoked", "stopped"}:
+                    data["operation"] = old["operation"]
+                    await conn.execute(
+                        update(summaries)
+                        .filter_by(id=plan["id"])
+                        .values(state="submitted", data=data)
+                    )
+                    await emit(conn, row["id"], "summary.changed", pid)
+                    return
             post = await one(conn, posts, id=pid)
             data["operation"] = await append_turn(
                 conn,
@@ -465,6 +518,28 @@ def collaboration_routes(router, core, worker, viewer):
             )
             await emit(conn, rid, "membership.changed")
             return await remember(conn, cid, public(await room(conn, owner, rid)))
+
+    @router.get("/posts/{pid}/evidence/{op}")
+    async def evidence_segment(request: Request, pid: str, op: str, version: int, offset: int = 0):
+        owner = viewer(request)
+        async with engine.connect() as conn:
+            entry = await one(conn, turns, owner=owner, post=pid, id=op, state="completed")
+            if not entry:
+                raise HTTPException(404)
+            group = await room(conn, owner, entry["room"])
+            text = entry["text"]
+            if not member(group, entry["session"]) or version != entry["version"]:
+                raise HTTPException(409, "source_changed")
+            if not 0 <= offset <= len(text):
+                raise HTTPException(422)
+            return {
+                "id": op,
+                "version": version,
+                "length": len(text),
+                "digest": digest(text),
+                "offset": offset,
+                "text": text[offset : offset + 4000],
+            }
 
     @router.post("/posts/{pid}/summary")
     async def summary(request: Request, pid: str, body: Summary):

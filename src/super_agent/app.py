@@ -27,6 +27,8 @@ from .avatars import avatar_routes
 from .boundary import ServiceBoundary
 from .composer import composer_routes
 from .context_engine import ContextEngine
+from .delegations import store as delegation_store
+from .delegations.api import project_collaboration
 from .demo_model import DemoCredential
 from .exports import export_routes
 from .groups.api import group_routes
@@ -135,12 +137,29 @@ def build_app(
             tools = RunTools(run, core, workspace)
             return [permissions, tools, *trace, core.guard(run, tools)]
         tools = RunTools(run, core, workspace) if run else None
+        if tools and tools.job:
+            from .delegations.meter import MemberMeter
+            window = [ContextEngine(core,run,tools,(user_id,agent_id,session_id))] if cfg.context_engine and not tools.job.get("cli") else []
+            return [*window,tools,permissions,MemberMeter(core,run,tools),core.guard(run,tools,assistant)]
+        if tools and tools.baseline:
+            # Snapshot jobs get no plugin, agentic memory, or workspace tool middleware.
+            return [tools, permissions, *trace, core.guard(run, tools, assistant)]
         chain = [WorkspaceTools(engine, user_id, session_id, workspace, tools.outputs if tools else None)]
         if cfg.agentic_memory:
             chain.append(ScopedAgenticMemory(engine, user_id, agent_id, cfg.memory_async_retrieval))
         chain.extend(trace)
         if tools:
             chain.insert(0, tools)
+        if run and run["data"].get("delegation"):
+            from .delegations.meter import MemberMeter
+
+            chain.append(MemberMeter(core, run))
+        elif run and (cfg.multi_bot_mode == "on" or run["data"].get("collaboration")):
+            from .delegations.meter import CallMeter
+            from .delegations.service import eligible
+
+            if eligible(run):
+                chain.append(CallMeter(core, run))
         if (
             plugins
             and run
@@ -149,12 +168,11 @@ def build_app(
         ):
             # A plugin's cards are answered in the chat that owns the run.
             chain.insert(0, PluginTools(plugins, execution(workspace)))
-        # The assistant's session has one installer of the model window, outside the tracer so
-        # the trace shows what was really sent. Other agents, and the assistant when the engine
-        # is switched off, keep the framework's own compression of the record.
+        # Explicit member runs use the same checkpoint engine as the assistant. Each
+        # isolated session owns its own window, and its summary calls share the quota.
         window = (
             [ContextEngine(core, run, tools, (user_id, agent_id, session_id))]
-            if assistant and cfg.context_engine
+            if cfg.context_engine and (assistant or (run and run["data"].get("delegation")))
             else []
         )
         # Every interactive agent is metered the same way: a capped run's remaining budget bounds
@@ -200,6 +218,7 @@ def build_app(
                     async with engine.begin() as conn:
                         await conn.run_sync(metadata.create_all)
                         await initialize_schema(conn)
+                        await delegation_store.initialize(conn)
                 await core.start(native)
                 try:
                     await group_worker.start()
@@ -220,6 +239,8 @@ def build_app(
             async with asyncio.timeout(2):
                 async with engine.connect() as conn:
                     await conn.execute(select(bindings.c.workspace).limit(1))
+                    if cfg.multi_bot_mode != "off" and not await delegation_store.ready(conn):
+                        return Response(status_code=503)
                     if cfg.group_mode != "off" and not await schema_ready(conn):
                         return Response(status_code=503)
                 await message_bus.is_locked("harness:readiness")
@@ -265,6 +286,7 @@ def build_app(
     app.include_router(workbench_routes(core))
     app.include_router(assistant_workspace_routes(core))
     app.include_router(project_routes(core))
+    app.include_router(project_collaboration(core))
     app.include_router(composer_routes(storage, manager, engine))
     app.include_router(export_routes(storage, manager, engine, secret))
     app.include_router(library_routes(storage, manager, cfg.allowed_stdio_commands))

@@ -31,6 +31,9 @@ def server(
     scheduler=False,
     groups=False,
     extensions=False,
+    multi_bot=False,
+    project_collaboration=False,
+    snapshot_source=None,
     ui_origin="http://127.0.0.1:5173",
 ):
     """A throwaway service on a spare port. ``ui_origin`` is the dev server it admits."""
@@ -40,6 +43,22 @@ def server(
         sock.listen()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HARNESS_", "OTEL_"))}
         env["HARNESS_DATA_DIR"] = str(directory)
+        if project_collaboration:
+            env.update(
+                HARNESS_MULTI_BOT_PROJECTS="true",
+                HARNESS_MULTI_BOT_HANDOFF="true",
+                HARNESS_MULTI_BOT_OPERATIONS="true",
+                HARNESS_MULTI_BOT_SNAPSHOTS="true",
+                HARNESS_MULTI_BOT_CHANNELS="true",
+                HARNESS_GROUP_CONNECTORS='["slack"]',
+            )
+        if multi_bot:
+            env["HARNESS_MULTI_BOT_MODE"] = "on"
+            if groups:
+                env["HARNESS_MULTI_BOT_KNOWLEDGE"] = "true"
+                if snapshot_source:
+                    env["HARNESS_MULTI_BOT_SNAPSHOTS"] = "true"
+                    env["HARNESS_GROUP_CODE_SOURCE"] = str(snapshot_source)
         if groups:
             env["HARNESS_GROUP_MODE"] = "on"
         if groups and extensions:

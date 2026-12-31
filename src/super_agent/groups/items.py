@@ -10,6 +10,7 @@ from fastapi import HTTPException, Request
 from pydantic import Field
 from sqlalchemy import func, insert, select, update
 
+from ..delegations import snapshots
 from ..records import runs
 from ..run_credentials import contains_credential
 from ..run_files import store_blob
@@ -25,7 +26,23 @@ from .store import assets, command, digest, emit, items, one, posts, remember, r
 log = logging.getLogger(__name__)
 
 
+class DeclineProposal(Command):
+    revision: int
+    version: int
+
+
+class Protect(Command):
+    fingerprint: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
+    previous: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
+    names: list[str] = Field(min_length=1, max_length=2000)
+    head: str = Field(pattern="^[a-f0-9]{40,64}$")
+
+
 class Assign(Command):
+    read_seconds: int = Field(default=3600, ge=1, le=86400)
+    baseline: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
+    proposal_id: str | None = None
+    proposal_version: int | None = None
     revision: int
     member_id: str | None = None
     goal: str = Field(min_length=1, max_length=8000)
@@ -87,6 +104,12 @@ async def link_run(conn, run):
         or not member(row, item["data"]["member"]["id"])
     ):
         raise HTTPException(409, "item_changed")
+    if item["data"].get("baseline") and (
+        link.get("baseline") != item["data"]["baseline"]
+        or link.get("read_until", 0) <= time.time()
+        or link.get("read_until") != item["data"].get("read_until")
+    ):
+        raise HTTPException(409, "snapshot_expired")
     # Serialize account-wide capacity at the same commit point as the first Run event.
     policy = await lock_profile(conn, run["owner"], "*")
     bot = await lock_profile(conn, run["owner"], item["agent"])
@@ -211,7 +234,17 @@ async def launch(core, item):
         ws = await core.workspaces.get_workspace(owner, aid, sid, session.config.workspace_id)
         if d.get("commit"):
             await asyncio.to_thread(materialize, core.cfg, sid, ws.workdir, d["commit"])
+        if baseline := d.get("baseline"):
+            if not core.cfg.multi_bot_snapshots or core.cfg.multi_bot_mode not in {"on", "drain"}:
+                raise HTTPException(403, "snapshot_disabled")
+            if d.get("read_until", 0) <= time.time():
+                raise HTTPException(409, "snapshot_expired")
+            await asyncio.to_thread(
+                snapshots.materialize, core.cfg, owner, sid, ws.workdir, baseline
+            )
         goal = d["goal"]
+        if baseline:
+            goal += "\n仅可用 read_baseline 读取已批准的只读材料，留空文件名列出清单。基线 " + baseline
         if d.get("commit"):
             goal += "\n代码只在当前工作区的 source 目录副本中修改，快照版本 " + d["commit"]
         if d["acceptance"]:
@@ -233,8 +266,36 @@ async def launch(core, item):
             owner,
             run,
             revision=revision,
-            item_link={"id": item["id"], "room": item["room"], "limit": core.cfg.team_concurrency},
+            item_link={
+                "id": item["id"], "room": item["room"], "limit": core.cfg.team_concurrency,
+                **({"baseline": baseline, "read_until": d["read_until"]} if baseline else {}),
+            },
         )
+
+
+async def check_read_grant(core, run):
+    link = run["data"]["item_link"]
+    owner = run["owner"]
+    if not core.cfg.multi_bot_snapshots or core.cfg.multi_bot_mode not in {"on", "drain"}:
+        raise HTTPException(403, "snapshot_disabled")
+    async with core.store.engine.begin() as conn:
+        group = await room(conn, owner, link["room"], lock=True)
+        item = await one(conn, items, id=link["id"], owner=owner, room=link["room"], state="active")
+        data = item["data"] if item else {}
+        if (
+            group["config"]["archived"]
+            or data.get("run") != run["id"]
+            or data.get("session") != run["session_id"]
+            or data.get("baseline") != link.get("baseline")
+            or data.get("read_until") != link.get("read_until")
+            or data.get("read_until", 0) <= time.time()
+            or item["agent"] != run["agent_id"]
+            or not member(group, data["member"]["id"])
+        ):
+            raise HTTPException(403, "snapshot_expired")
+        for aid in ("*", run["agent_id"]):
+            if (await lock_profile(conn, owner, aid))["data"].get("paused"):
+                raise HTTPException(403, "member_paused")
 
 
 async def recover_items(core):
@@ -290,6 +351,8 @@ def snapshot(item):
         "version": item["version"],
         "status": status,
         "commit": d.get("commit"),
+        "baseline": d.get("baseline"),
+        "read_until": d.get("read_until"),
         "worker": {
             "state": "protected" if not run or run["state"] not in TERMINAL else "retained",
             "session": d["session"],
@@ -323,6 +386,54 @@ def snapshot(item):
 
 def item_routes(router, core, worker, viewer):
     engine = core.store.engine
+
+    def snapshot_owner(request):
+        owner = viewer(request, True)
+        if not (
+            request.state.principal.admin
+            and core.cfg.multi_bot_snapshots
+            and core.cfg.multi_bot_mode == "on"
+            and core.cfg.group_assignments
+        ):
+            raise HTTPException(403, "snapshot_disabled")
+        return owner
+
+    @router.get("/project-snapshots/preview")
+    async def preview(request: Request):
+        snapshot_owner(request)
+        return await asyncio.to_thread(snapshots.preview, core.cfg)
+
+    @router.post("/project-snapshots/inspect")
+    async def inspect_selection(request: Request, body: Protect):
+        snapshot_owner(request)
+        result = await asyncio.to_thread(snapshots.inspect_selection, core.cfg, body.names)
+        if result["head"] != body.head:
+            raise HTTPException(409, "source_changed")
+        return result
+
+    @router.post("/project-snapshots")
+    async def protect(request: Request, body: Protect):
+        owner = snapshot_owner(request)
+        async with core.bus.acquire_lock("protect:" + owner, ttl_secs=180):
+            async with engine.connect() as conn:
+                from .store import commands
+
+                if await one(conn, commands, id=digest([owner, "snapshot", body.request_id])):
+                    _, old = await command(conn, owner, "snapshot", body)
+                    return old
+            if await asyncio.to_thread(commit, core.cfg) != body.head:
+                raise HTTPException(409, "source_changed")
+            key = await asyncio.to_thread(
+                snapshots.protect, core.cfg, owner, body.names, body.fingerprint, body.previous
+            )
+            _, manifest = await asyncio.to_thread(snapshots.verify, core.cfg, owner, key)
+            if manifest["head"] != body.head:
+                raise HTTPException(409, "source_changed")
+            async with engine.begin() as conn:
+                cid, old = await command(conn, owner, "snapshot", body)
+                return old or await remember(
+                    conn, cid, {"id": key, "files": manifest["files"], "size": manifest["size"]}
+                )
 
     @router.get("/workers")
     async def workers(request: Request, agent: str | None = None):
@@ -374,6 +485,44 @@ def item_routes(router, core, worker, viewer):
                 "workspace": core.cfg.workspace,
             }
 
+    async def decide(conn, owner, pid, op, version, outcome, mid=None):
+        t = await one(conn, turns, id=op, post=pid, owner=owner, state="completed")
+        if (
+            not t
+            or t["version"] != version
+            or t["detail"].get("proposal") != "pending"
+            or (outcome == "accepted" and (mid != t["session"] or core.cfg.multi_bot_mode != "on"))
+        ):
+            raise HTTPException(409, "proposal_changed")
+        changed = await conn.execute(
+            update(turns)
+            .filter_by(id=op, version=version)
+            .values(
+                detail={**t["detail"], "proposal": outcome},
+                version=version + 1,
+                updated=time.time(),
+            )
+        )
+        if not changed.rowcount:
+            raise HTTPException(409, "proposal_changed")
+        await emit(conn, t["room"], "proposal.changed", pid, op)
+
+    @router.post("/posts/{pid}/proposals/{op}/decline")
+    async def decline(request: Request, pid: str, op: str, body: DeclineProposal):
+        owner = viewer(request, True)
+        async with engine.begin() as conn:
+            cid, previous = await command(conn, owner, "proposal.decline", body, [pid, op])
+            if previous:
+                return previous
+            post = await one(conn, posts, id=pid, owner=owner)
+            if not post:
+                raise HTTPException(404)
+            row = await room(conn, owner, post["room"], lock=True)
+            if row["revision"] != body.revision:
+                raise HTTPException(409, "group_changed")
+            await decide(conn, owner, pid, op, body.version, "declined")
+            return await remember(conn, cid, {"state": "declined"})
+
     @router.post("/posts/{pid}/assign", status_code=202)
     async def create(request: Request, pid: str, body: Assign):
         owner = viewer(request, True)
@@ -391,6 +540,11 @@ def item_routes(router, core, worker, viewer):
             if await one(conn, commands, id=digest([owner, "item.create", body.request_id])):
                 _, previous = await command(conn, owner, "item.create", body, pid)
                 return previous
+        if body.baseline:
+            snapshot_owner(request)
+            if body.code or body.skill or not body.member_id:
+                raise HTTPException(422, "invalid_snapshot")
+            await asyncio.to_thread(snapshots.verify, core.cfg, owner, body.baseline)
         revision = await asyncio.to_thread(commit, core.cfg) if body.code else None
         if contains_credential(body.goal + "\n" + body.acceptance) or not body.goal.strip():
             raise HTTPException(422, "invalid_goal")
@@ -409,6 +563,16 @@ def item_routes(router, core, worker, viewer):
                 or (body.member_id and not m)
             ):
                 raise HTTPException(409, "group_changed")
+            if body.proposal_id:
+                await decide(
+                    conn,
+                    owner,
+                    pid,
+                    body.proposal_id,
+                    body.proposal_version,
+                    "accepted",
+                    body.member_id,
+                )
             if not set(body.files) <= {f["id"] for f in post["assets"]}:
                 raise HTTPException(409, "asset_unavailable")
             shared = [post["text"]] if body.share_text else []
@@ -424,6 +588,8 @@ def item_routes(router, core, worker, viewer):
                 "shared": "\n".join(shared),
                 "skill": body.skill,
                 "commit": revision,
+                "baseline": body.baseline,
+                "read_until": time.time() + body.read_seconds if body.baseline else None,
                 "comments": [],
                 "history": [],
                 "publications": [],

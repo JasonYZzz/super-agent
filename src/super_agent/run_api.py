@@ -42,6 +42,10 @@ def run_routes(core):
             raise HTTPException(404, "任务不存在")
         return row
 
+    from .delegations.service import routes
+
+    routes(router, core, owned)
+
     @router.post("/assistant")
     async def assistant(request: Request):
         return await core.bootstrap(request.state.principal.owner)
@@ -325,6 +329,10 @@ def run_routes(core):
             if commands[body.request_id] != key:
                 raise HTTPException(409, "控制请求编号已使用")
             return public(row)
+        if d.get("delegation") and row["state"] == "waiting_reconciliation":
+            raise HTTPException(409, "请在原委托核对成员执行记录")
+        if d.get("delegation") and action in {"retry", "revise"}:
+            raise HTTPException(409, "请从原委托操作")
         if action == "revise":
             if not revisable(row) or row["version"] != body.version:
                 raise HTTPException(409, "请选择已完成的交付版本")

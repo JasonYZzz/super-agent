@@ -5,6 +5,8 @@ import asyncio
 from agentscope.app.storage import AsyncSQLAlchemyStorage
 from sqlalchemy import inspect
 
+from .delegations import store as delegation_store
+from .groups import decisions  # noqa: F401 - register room decisions
 from .groups.store import initialize_schema
 from .records import metadata, service_engine
 from .settings import Settings
@@ -32,6 +34,7 @@ async def migrate(cfg):
         ):
             await conn.run_sync(metadata.create_all)
             await initialize_schema(conn)
+            await delegation_store.initialize(conn)
     finally:
         await engine.dispose()
 

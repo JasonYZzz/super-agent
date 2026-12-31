@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import String, bindparam, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .groups.store import command, remember
+from .groups.store import command, profiles, remember
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
@@ -35,6 +35,7 @@ class AssembleTeam(BaseModel):
     leader: str
     members: list[str] = Field(min_length=1, max_length=20)
     model: ChatModelConfig
+    member_models: dict[str, ChatModelConfig] = Field(default_factory=dict, max_length=20)
 
 
 def search_statement(postgres, searching):
@@ -83,6 +84,29 @@ def search_statement(postgres, searching):
 def assistant_workspace_routes(core):
     router = APIRouter(prefix="/workbench", tags=["assistants"])
     engine = core.store.engine
+
+    async def defaults(owner):
+        if core.cfg.multi_bot_mode != "on":
+            return {}
+        async with engine.connect() as conn:
+            return {
+                aid: d["model"]
+                for aid, d in await conn.execute(
+                    select(profiles.c.agent, profiles.c.data).filter_by(owner=owner)
+                )
+                if d.get("model") and not d.get("paused")
+            }
+
+    @router.get("/role-defaults")
+    async def role_defaults(request: Request):
+        return {
+            aid: {
+                "model": m["model"],
+                "type": m["type"],
+                "effort": m.get("parameters", {}).get("effort"),
+            }
+            for aid, m in (await defaults(request.state.principal.owner)).items()
+        }
 
     @router.get("/conversations")
     async def conversations(
@@ -143,7 +167,15 @@ def assistant_workspace_routes(core):
         ids = [body.leader, *body.members]
         if len(set(ids)) != len(ids):
             raise HTTPException(422, "负责人和成员必须是不同的助理")
-        key = json.dumps([owner, body.model_dump(mode="json")], sort_keys=True)
+        if body.member_models:
+            if core.cfg.multi_bot_mode != "on":
+                raise HTTPException(403, "成员配置覆盖功能未开放")
+            if not set(body.member_models) <= set(body.members):
+                raise HTTPException(422, "模型覆盖必须属于受邀成员")
+        identity = body.model_dump(mode="json")
+        if not body.member_models:
+            identity.pop("member_models")
+        key = json.dumps([owner, identity], sort_keys=True)
         team_id = uuid5(NAMESPACE_URL, key).hex
         async with core.bus.acquire_lock(f"assemble:{owner}:{body.request_id}"):
             existing = await core.storage.get_team(owner, team_id)
@@ -152,9 +184,19 @@ def assistant_workspace_routes(core):
                     cid, _ = await command(conn, owner, "team.create", body)
                     await remember(conn, cid, {"id": team_id})
                 return existing
-            await core.native.resource_access_service.resolve_credential(
-                owner, body.model.credential_id
-            )
+            from .delegations.roles import effective
+
+            prefs = await defaults(owner)
+            selected = {
+                aid: ChatModelConfig.model_validate(
+                    effective(body.member_models.get(aid), None, prefs.get(aid), body.model)[0]
+                )
+                for aid in body.members
+            }
+            for model in [body.model, *selected.values()]:
+                await core.native.resource_access_service.resolve_credential(
+                    owner, model.credential_id
+                )
             async with AsyncSession(engine) as db, db.begin():
                 conn = await db.connection()
                 cid, replay = await command(conn, owner, "team.create", body)
@@ -193,7 +235,9 @@ def assistant_workspace_routes(core):
                         agent_id=aid,
                         team_id=team_id,
                         config=SessionConfig(
-                            name=body.name, workspace_id=workspace, chat_model_config=body.model
+                            name=body.name,
+                            workspace_id=workspace,
+                            chat_model_config=selected.get(aid, body.model),
                         ),
                         **({"origin": TeamOrigin()} if aid != body.leader else {}),
                     )

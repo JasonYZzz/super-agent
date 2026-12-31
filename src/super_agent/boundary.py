@@ -43,7 +43,13 @@ class ServiceBoundary(BaseHTTPMiddleware):
                 and "token" in request.query_params
             ):
                 return await call_next(request)
-            principal = await self.identity.authenticate(request)
+            from .groups.remote import device_principal
+            principal = await device_principal(self.core,request)
+            if principal is None:
+                principal = await self.identity.authenticate(request)
+            elif not self.identity.keys:
+                # A pairing never relaxes local-mode Host, Origin or peer checks.
+                await self.identity.authenticate(request)
             request.state.principal = principal
             headers = [(k, v) for k, v in request.scope["headers"] if k.lower() != b"x-user-id"]
             request.scope["headers"] = [*headers, (b"x-user-id", principal.owner.encode())]

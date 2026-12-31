@@ -191,9 +191,19 @@ def public(row):
 
 async def command(conn, owner, kind, body, resource=""):
     data = body.model_dump(mode="json")
+    if kind == "team.create" and not data.get("member_models"):
+        data.pop("member_models", None)
+    if kind == "item.create" and not data.get("baseline"):
+        data.pop("baseline", None)
+    if kind == "item.create" and not data.get("proposal_id"):
+        data.pop("proposal_id", None)
+        data.pop("proposal_version", None)
     if kind == "item.edit" and not data.get("attachments"):
         data.pop("attachments", None)
     if kind == "group.edit":
+        for m in data.get("members",[]):
+            if not m.get("inherit"):
+                m.pop("inherit",None)
         for field in ("origin", "relay"):
             if not data.get(field):
                 data.pop(field, None)
@@ -322,9 +332,11 @@ def turn_view(t):
                 "summary",
                 "blocked",
                 "selected",
+                "omitted",
                 "parent_name",
                 "deadline_at",
                 "decision",
+                "proposal",
                 "origin",
             )
         },

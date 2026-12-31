@@ -38,6 +38,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .budget import CALLS, BudgetGuard, weighted
 from .context_store import ContextStore
+from .delegations.protocol import releasable
 from .outputs import verify_outputs
 from .permissions import RECHECK
 from .policy import (
@@ -103,6 +104,8 @@ def acceptance(data):
 
 def pending_items(data):
     """What a run still owes before it can be delivered, in the order the model should resolve it."""
+    if not releasable(data):
+        return ["等待成员回执并由负责人复核"]
     if data.get("revision_source"):
         return ["核对原文并发布修订后的报告"]
     if not acceptance(data):
@@ -212,7 +215,10 @@ def revisable(row):
 def public(row):
     fields = ("id", "agent_id", "session_id", "goal", "state", "version", "updated", "created")
     data = row["data"]
+    from .delegations.protocol import progress
     return {
+        **({"phase":data["collaboration"]["phase"],
+            "collaboration":progress(data["collaboration"], data)} if data.get("collaboration") else {}),
         "result": data.get("result") if row["state"] == "succeeded" else None,
         "revision_available": revisable(row),
         "edit_source": data.get("edit_source"),
@@ -543,7 +549,7 @@ class CoreRuns:
         await self.timeout_card(row, session, call)
         return True
 
-    async def submit(self, owner, body, parent=None, admission_hash=None, *, revision=None,item_link=None, edit_source=None):
+    async def submit(self, owner, body, parent=None, admission_hash=None, *, revision=None,item_link=None, edit_source=None, delegation=None, project_job=None):
         original = body.model_dump()
         if body.preview_ref is None:
             original.pop("preview_ref")
@@ -667,6 +673,10 @@ class CoreRuns:
                 if capped or body.timeout_seconds
                 else None,
             }
+            if delegation:
+                data["delegation"] = delegation
+                if project_job:
+                    data["project_job"] = project_job
             if edit_source:
                 data["edit_source"] = edit_source
             if item_link:
@@ -872,6 +882,11 @@ class CoreRuns:
                 await self.teams.tick(row)
             elif row["state"] == "canceling":
                 await self.settle_cancel(row)
+            elif self.cfg.multi_bot_mode in {"off", "observe"} and (
+                row["data"].get("collaboration") or row["data"].get("delegation")
+            ):
+                # A rollback may leave durable attempts. Resume only on a compatible node.
+                await self.store.later(row, 2)
             elif row["data"]["deadline"] and time.time() > row["data"]["deadline"]:
                 await self.store.move(row, "canceling", "任务时限已到，正在结清执行", expired=True)
             elif {REPORT, PPT}.intersection(row["data"]["skills"]):
@@ -902,6 +917,8 @@ class CoreRuns:
         sent = data.get("sent_attachments", len(attachments) if data["round"] else 0)
         note_index = data.get("sent_notes", len(notes) if data["round"] else 0)
         texts = ([row["goal"]] if not data["round"] else []) + notes[note_index:]
+        if data.get("review_input"):
+            texts.append(data["review_input"])
         blocks = [TextBlock(text=text) for text in texts]
         for item in attachments[sent:]:
             mime = item.get("model_media_type")
@@ -942,6 +959,8 @@ class CoreRuns:
             await self.store.move(row, "waiting_user", BUDGET, reason="budget", **updates)
 
     async def outputs_ready(self, row):
+        if not releasable(row["data"]):
+            return False
         try:
             await verify_outputs(self, row)
         except (ValueError, OSError):
@@ -984,9 +1003,14 @@ class CoreRuns:
                     tokens=d["tokens"] + self.cost(reply.usage),
                     usage=await self.usage(d, reply, args),
                     accounted_reply=reply_id,
+                    unmetered=d.get("unmetered", False) or not reply.usage or not (reply.usage.input_tokens or reply.usage.output_tokens),
                     event_detail=detail,
                 )
                 return
+        if d.get("collaboration",{}).get("phase") in {"waiting_members","decision"}:
+            from .delegations.scheduler import advance
+            await advance(self,row)
+            return
         if row["state"] == "verifying":
             if await self.outputs_ready(row):
                 await self.store.move(row, "succeeded", "结论和证据已交付")
@@ -1119,6 +1143,7 @@ class CoreRuns:
                 policy,
                 msg.finished_reason,
                 owed=owed,
+                collaboration_ready=releasable(d),
                 progress=progress,
                 answer=bool(answer or media),
                 idle=idle,
@@ -1216,6 +1241,8 @@ class CoreRuns:
             "running",
             "正在处理请求",
             round=d["round"] + 1,
+            **({"review_sent":d["collaboration"]["review_id"],"review_input":None}
+               if d.get("review_input") else {}),
             input_id=msg.id if msg else None,
             sent_attachments=len(d["request"].get("attachments", [])),
             sent_notes=len(d.get("supplements", [])),
@@ -1493,6 +1520,10 @@ class CoreRuns:
         }
 
     async def settle_cancel(self, row):
+        if row["data"].get("collaboration"):
+            from .delegations.scheduler import cancel
+            if not await cancel(self,row):
+                return
         if {REPORT, PPT}.intersection(row["data"]["skills"]):
             folder = self.folder(row, row["data"].get("phase", "check"))
             folder.mkdir(parents=True, exist_ok=True)

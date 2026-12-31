@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import re
+import secrets
 import time
 from typing import Literal
 
@@ -52,7 +53,69 @@ class Pair(Command, Peer):
     proof: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+class Rotate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    hours: int = Field(ge=1, le=168, default=24)
+    project_id: str | None = Field(default=None, pattern="^[a-f0-9]{32}$")
+    actions: list[Literal["poll", "answer"]] = Field(
+        default_factory=lambda: ["poll", "answer"], min_length=1, max_length=2
+    )
+
+
+async def check_scope(conn, core, link, action):
+    cfg = link["config"]
+    if cfg.get("scoped_until") is None:
+        return
+    if (
+        not core.cfg.multi_bot_device_tokens
+        or cfg["scoped_until"] <= time.time()
+        or action not in cfg.get("actions", ["poll", "answer"])
+    ):
+        raise HTTPException(403, "device_scope")
+    if pid := cfg.get("project_id"):
+        from ..delegations.access import project
+
+        if not core.cfg.multi_bot_projects or core.cfg.multi_bot_mode != "on":
+            raise HTTPException(403, "project_disabled")
+        await project(conn, pid, link["owner"], lock=True)
+
+
+async def device_principal(core, request):
+    """Only newly issued expiring grants can replace a host token on two exact routes."""
+    from ..identity import Principal
+
+    if (
+        not core.cfg.multi_bot_device_tokens
+        or not core.cfg.group_remote
+        or request.method != "POST"
+        or request.headers.get("authorization")
+    ):
+        return None
+    match = re.fullmatch(
+        r"/workbench/devices/([a-f0-9]{32})/(?:poll|answer/[a-f0-9]{64})", request.scope["path"]
+    )
+    if not match or not request.headers.get("X-Pair-Key"):
+        return None
+    async with core.store.engine.connect() as conn:
+        link = await one(conn, links, id=match[1], kind="device")
+    if not link or not link["config"].get("scoped_until"):
+        return None
+    if (
+        link["config"]["scoped_until"] <= time.time()
+        or not live(core.cfg, link)
+        or not hmac.compare_digest(
+            link["config"]["proof"],
+            hashlib.sha256(request.headers["X-Pair-Key"].encode()).hexdigest(),
+        )
+    ):
+        raise HTTPException(403, "device_mismatch")
+    request.state.device_grant = (link["id"], link["version"])
+    return Principal(link["owner"], False)
+
+
 class Ask(Command):
+    project_id: str | None = Field(default=None, pattern="^[a-f0-9]{32}$")
     revision: int
     devices: list[str] = Field(min_length=1, max_length=8)
     post_id: str
@@ -93,6 +156,9 @@ def verify(request, l, body):
     key = request.headers.get("X-Pair-Key", "")
     if (
         l["kind"] != "device"
+        or (cfg.get("scoped_until") is not None and cfg["scoped_until"] <= time.time())
+        or getattr(request.state, "device_grant", (l["id"], l["version"]))
+        != (l["id"], l["version"])
         or len(key) < 32
         or not hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), cfg["proof"])
         or any(getattr(body, k) != cfg[k] for k in ("protocol", "device", "home", "bot"))
@@ -241,12 +307,73 @@ def routes(router, core, worker, viewer, create, set_state):
             await compatible(conn, row, await one(conn, links, id=result["id"]))
             return result
 
+    @router.post("/devices/{lid}/rotate")
+    async def rotate(request: Request, lid: str, body: Rotate):
+        from fastapi.responses import JSONResponse
+
+        from .exchange import cancel_link
+
+        owner = host(request)
+        if not cfg.multi_bot_device_tokens:
+            raise HTTPException(403, "rotation_disabled")
+        async with engine.begin() as conn:
+            row, link = await locked(conn, owner, lid)
+            if (
+                link["kind"] != "device"
+                or link["version"] != body.version
+                or not live(cfg, link)
+                or row["config"]["archived"]
+            ):
+                raise HTTPException(409, "link_changed")
+            if len(set(body.actions)) != len(body.actions) or "poll" not in body.actions:
+                raise HTTPException(422, "invalid_scope")
+            project_id = body.project_id or link["config"].get("project_id")
+            if project_id:
+                from ..delegations.access import audit, project
+
+                if not cfg.multi_bot_projects or cfg.multi_bot_mode != "on":
+                    raise HTTPException(403, "project_disabled")
+                selected = await project(conn, project_id, owner, lock=True)
+                await audit(
+                    conn,
+                    selected,
+                    owner,
+                    "device.rotate",
+                    dict(link, version=link["version"] + 1),
+                    actions=body.actions,
+                    bot=link["config"]["bot"],
+                    device=digest(link["config"]["device"]),
+                )
+            await cancel_link(conn, link)
+            token = secrets.token_urlsafe(32)
+            until = time.time() + body.hours * 3600
+            values = {
+                **link["config"],
+                "proof": hashlib.sha256(token.encode()).hexdigest(),
+                "scoped_until": until,
+                "project_id": project_id,
+                "actions": body.actions,
+                "seen": 0,
+            }
+            result = await set_state(conn, row, dict(link, config=values), owner, "active")
+            await record(conn, dict(link, version=result["version"]), owner, "rotate")
+            return JSONResponse(
+                {**result, "key": token, "expires": until}, headers={"Cache-Control": "no-store"}
+            )
+
+    def device_owner(request, lid):
+        grant = getattr(request.state, "device_grant", None)
+        if grant and grant[0] == lid:
+            return viewer(request, True)
+        return host(request)
+
     @router.post("/devices/{lid}/poll")
     async def poll(request: Request, lid: str, body: Peer):
-        owner = host(request)
+        owner = device_owner(request, lid)
         async with engine.begin() as conn:
             row, l = await locked(conn, owner, lid)
             verify(request, l, body)
+            await check_scope(conn, core, l, "poll")
             await compatible(conn, row, l)
             if l["state"] == "pairing":
                 await set_state(conn, row, l, owner, "active")
@@ -271,6 +398,8 @@ def routes(router, core, worker, viewer, create, set_state):
             ).mappings()
             result = []
             for e in jobs:
+                if e["data"].get("project_id") != l["config"].get("project_id"):
+                    continue
                 if e["data"]["version"] != l["version"]:
                     continue
                 receipt = e["data"].get("receipt") or uid()
@@ -282,6 +411,8 @@ def routes(router, core, worker, viewer, create, set_state):
                         "receipt": receipt,
                         "text": e["data"]["text"],
                         "expires": e["data"]["expires"],
+                        "project_id": e["data"].get("project_id"),
+                        "can_answer": "answer" in l["config"].get("actions", ["answer"]),
                     }
                 )
             return {"questions": result}
@@ -308,8 +439,12 @@ def routes(router, core, worker, viewer, create, set_state):
                 if not live(cfg, link):
                     raise HTTPException(409, "device_mismatch")
                 await compatible(conn, row, link)
+                await check_scope(conn, core, link, "poll")
+                if body.project_id != link["config"].get("project_id"):
+                    raise HTTPException(403, "device_project_mismatch")
                 devices.append(link)
             material = {
+                "project_id": body.project_id,
                 "text": body.text,
                 "targets": [
                     {"id": l["id"], "name": l["config"]["title"], "version": l["version"]}
@@ -335,6 +470,7 @@ def routes(router, core, worker, viewer, create, set_state):
                     {
                         "version": l["version"],
                         "text": body.text,
+                        "project_id": body.project_id,
                         "title": l["config"]["title"],
                         "expires": time.time() + 86400,
                     },
@@ -345,11 +481,12 @@ def routes(router, core, worker, viewer, create, set_state):
 
     @router.post("/devices/{lid}/answer/{eid}")
     async def answer(request: Request, lid: str, eid: str, body: Answer):
-        owner = host(request)
+        owner = device_owner(request, lid)
         safe(body.text)
         async with engine.begin() as conn:
             row, l = await locked(conn, owner, lid)
             verify(request, l, body)
+            await check_scope(conn, core, l, "answer")
             e = await one(conn, exchanges, id=eid, link=lid)
             if not e or not body.receipt or e["data"].get("receipt") != body.receipt:
                 raise HTTPException(403, "device_mismatch")
@@ -370,6 +507,18 @@ def routes(router, core, worker, viewer, create, set_state):
                 raise HTTPException(409, "event_changed")
             state = "answered" if body.decision == "answer" else "declined"
             await change(conn, e, state, answer=body.text, digest=digest(body.model_dump()))
+            if pid := l["config"].get("project_id"):
+                from ..delegations.access import audit, project
+
+                await audit(
+                    conn,
+                    await project(conn, pid, owner),
+                    digest(body.device),
+                    "device." + state,
+                    l,
+                    event=eid,
+                    bot=body.bot,
+                )
             await record(conn, l, digest(body.device), state)
             return {"state": state}
 

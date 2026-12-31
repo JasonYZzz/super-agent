@@ -22,6 +22,7 @@ from .store import (
     emit,
     one,
     posts,
+    profiles,
     public,
     remember,
     room,
@@ -112,6 +113,17 @@ async def configure(core, owner, body, rid=None):
                 raise HTTPException(422, "invalid_group")
             m = old[aid]
         else:
+            inherit = m.pop("inherit", False)
+            if inherit and core.cfg.multi_bot_mode == "on":
+                from ..delegations.roles import effective
+
+                async with core.store.engine.connect() as conn:
+                    pref = await one(conn, profiles, owner=owner, agent=aid)
+                m["model"], m["model_source"] = effective(
+                    None, None, pref and pref["data"].get("model"), m["model"]
+                )
+            else:
+                m["model_source"] = "member"
             agent, _ = await prepare(core, owner, m, check_name=False)
             m.update(name=agent.data.name, id=old[aid]["id"] if aid in old else uid())
         if aid in ids or not valid_name(m["name"]) or m["name"].casefold() in names:
