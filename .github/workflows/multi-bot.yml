@@ -1,0 +1,103 @@
+name: Multi-bot regression
+
+on:
+  pull_request:
+    paths:
+      - "src/super_agent/**"
+      - "tests/**"
+      - "web_ui/**"
+      - "scripts/verify_*"
+      - "uv.lock"
+      - ".github/workflows/multi-bot.yml"
+  workflow_dispatch:
+    inputs:
+      soak:
+        description: Run the two-hour offline capacity test
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    if: github.event_name == 'workflow_dispatch' && inputs.soak
+    runs-on: ubuntu-latest
+    timeout-minutes: 145
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install uv==0.12.5
+      - run: PYTHONPATH=tests uv run --frozen python scripts/verify_project_soak.py
+
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install uv==0.12.5
+      - run: uv sync --frozen --python 3.11
+      - run: uv run --frozen ruff check src tests scripts
+      - run: uv run --frozen pytest -q
+      - name: Replay delayed members, long reports and explicit refusals
+        run: |
+          uv run --frozen --with pytest-repeat==0.9.4 pytest -q --count=20 --repeat-scope=session \
+            tests/test_delegation_completion.py::test_leader_waits_for_all_replies \
+            tests/test_collaboration.py::test_summary_preserves_limitations \
+            tests/test_collaboration.py::test_declined_peer_is_missing_for_strict_summary
+      - name: Check two replicas on disposable PostgreSQL and Redis
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          PYTHONPATH=tests uv run --frozen --with pgserver==0.1.4 python scripts/verify_group_replicas.py --samples 20
+      - name: Recover after each interrupted delegation stage
+        run: |
+          PYTHONPATH=tests uv run --frozen python scripts/verify_delegation_crashes.py
+          PYTHONPATH=tests uv run --frozen --with pgserver==0.1.4 python scripts/verify_delegation_crashes.py --postgres
+      - name: Replay multi-bot cases against two schedulers
+        run: |
+          PYTHONPATH=tests uv run --frozen python scripts/verify_delegation_matrix.py
+          PYTHONPATH=tests uv run --frozen --with pgserver==0.1.4 python scripts/verify_delegation_matrix.py --postgres
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: python -m pip install uv==0.12.5
+      - run: uv sync --frozen --python 3.11
+      - run: npm install --global pnpm@12.9.1
+      - run: pnpm --dir web_ui install --frozen-lockfile
+      - run: pnpm --dir web_ui format:check
+      - run: pnpm --dir web_ui build
+      - run: node --test web_ui/frontend/tests/*.test.mjs
+      - run: uv run --frozen python -m super_agent.demo
+      - run: uv run --frozen --with playwright==1.66.1 python -m playwright install --with-deps chromium
+      - name: Verify the task center, approvals, group handoff and selected files
+        shell: bash
+        run: |
+          web_ui/frontend/node_modules/.bin/vite web_ui/frontend --host 127.0.0.1 --port 5173 --strictPort &
+          vite_pid=$!
+          trap 'kill "$vite_pid" || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 --fail -sS http://127.0.0.1:5173/ -o /dev/null
+          uv run --frozen --with playwright==1.66.1 python scripts/verify_web_ui.py --team
+          uv run --frozen --with playwright==1.66.1 python scripts/verify_web_ui.py --multi-bot --record
+          uv run --frozen --with playwright==1.66.1 python scripts/verify_group_ui.py --collaboration
+          uv run --frozen --with playwright==1.66.1 python scripts/verify_project_ui.py --output .runtime/project-ui

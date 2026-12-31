@@ -1293,7 +1293,7 @@ def cards(options, checks, errors):
         page_url = f"http://127.0.0.1:{vite_port}/src/plugins/harness/index.html"
         wait_http(page_url, dev)
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
+            browser = playwright.chromium.launch(executable_path=os.getenv("CHROME_BIN"))
             page = browser.new_page(viewport={"width": 860, "height": 1400})
             page.set_default_timeout(20000)
             page.on("pageerror", lambda error: errors.append(str(error)))
@@ -1449,7 +1449,7 @@ def drive_chat(checks, errors, output, base, site, data, lang):
         ).raise_for_status()
 
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
+            browser = playwright.chromium.launch(executable_path=os.getenv("CHROME_BIN"))
             context = browser.new_context(
                 viewport={"width": 1440, "height": 1000},
                 accept_downloads=True,

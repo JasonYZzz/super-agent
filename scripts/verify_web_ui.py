@@ -574,7 +574,9 @@ def main():
                 for goal in ("整理本周项目进展并发布简报", "在简报里加一段摘要"):
                     field.fill(goal)
                     with page.expect_response(
-                        lambda r: r.request.method == "POST" and r.url.endswith("/assistant/messages")
+                        lambda r: (
+                            r.request.method == "POST" and r.url.endswith("/assistant/messages")
+                        )
                     ) as submitted:
                         field.press("Enter")
                     current_id = submitted.value.json()["id"]
@@ -630,7 +632,7 @@ def main():
                 fork = edit.value.json()
                 assert fork["session_id"] != home["session_id"]
                 page.wait_for_url("**/chat/*/" + fork["session_id"])
-                page.locator('[data-assistant-turn]').get_by_text("你好！", exact=True).wait_for()
+                page.locator("[data-assistant-turn]").get_by_text("你好！", exact=True).wait_for()
                 assert not page.get_by_text("在简报里加一段摘要", exact=True).count()
                 page.get_by_role("link", name="查看原对话").click()
                 revised.wait_for()
@@ -638,9 +640,7 @@ def main():
                 # A second isolated server exercises the normal non-RAG configuration.
                 plain = directory / "without-rag"
                 plain.mkdir()
-                with server(
-                    plain, web_ui=True, local_rag=False, ui_origin=UI
-                ) as without_rag:
+                with server(plain, web_ui=True, local_rag=False, ui_origin=UI) as without_rag:
                     mobile = browser.new_page(
                         locale="zh-CN", viewport={"width": 390, "height": 844}, is_mobile=True
                     )
@@ -741,9 +741,7 @@ def verify_team():
     """Create reusable roles, assemble a native team and reopen it from history."""
     with (
         tempfile.TemporaryDirectory() as temp_dir,
-        server(
-            Path(temp_dir), web_ui=True, local_rag=False, scheduler=True, ui_origin=UI
-        ) as api,
+        server(Path(temp_dir), web_ui=True, local_rag=False, scheduler=True, multi_bot=True, ui_origin=UI) as api,
         sync_playwright() as playwright,
     ):
         home = api.post("/assistant").raise_for_status().json()
@@ -793,6 +791,12 @@ def verify_team():
             dialog.get_by_role("checkbox", name="资料研究员", exact=True).check()
             dialog.get_by_role("button", name="选择模型").click()
             page.get_by_role("menuitem", name="本地项目简报验收").click()
+            override = dialog.get_by_role("checkbox", name="为 资料研究员 单独选择模型")
+            override.check()
+            dialog.get_by_role("checkbox", name="资料研究员", exact=True).uncheck()
+            dialog.get_by_role("checkbox", name="资料研究员", exact=True).check()
+            assert not override.is_checked()
+            override.check()
             with page.expect_response(
                 lambda r: r.request.method == "POST" and r.url.endswith("/workbench/teams")
             ) as response:
@@ -803,6 +807,8 @@ def verify_team():
             page.wait_for_url(session_url)
             page.get_by_role("button", name="内容策划组", exact=True).last.click()
             member_id = team["data"]["members"][0]["agent_id"]
+            payload = response.value.request.post_data_json
+            assert payload["member_models"] == {member_id:payload["model"]}
             page.get_by_role("button", name="资料研究员", exact=True).last.click()
             page.wait_for_url(session_url + "/" + member_id)
             page.goto(site + "/assistants")
@@ -905,13 +911,170 @@ def verify_team():
             browser.close()
 
 
+def verify_delegation(output, record=False):
+    """Gate one member, reconnect on a narrow screen, approve and verify the original run."""
+    output.mkdir(parents=True, exist_ok=True)
+    with (
+        tempfile.TemporaryDirectory() as temp_dir,
+        server(Path(temp_dir), web_ui=True, local_rag=False, multi_bot=True, ui_origin=UI) as api,
+        sync_playwright() as playwright,
+    ):
+        home = api.post("/assistant").raise_for_status().json()
+        credential = (
+            api.post("/credential/", json={"data": {"type": "harness_demo", "name": "Offline"}})
+            .raise_for_status()
+            .json()
+        )
+        api.patch(
+            "/sessions/" + home["session_id"],
+            params={"agent_id": home["agent_id"]},
+            json={
+                "chat_model_config": {
+                    "credential_id": credential["credential_id"],
+                    "model": "demo",
+                    "type": "harness_demo_model",
+                    "parameters": {},
+                }
+            },
+        ).raise_for_status()
+        ids = [
+            api.post(
+                "/agent/",
+                json={
+                    "name": name,
+                    "chat_config": {
+                        "invite_config": {"invitable": True, "invite_description": name}
+                    },
+                },
+            )
+            .raise_for_status()
+            .json()["agent_id"]
+            for name in ("战斗", "遭遇", "环境")
+        ]
+        browser = playwright.chromium.launch(executable_path=os.getenv("CHROME_BIN"))
+        context = browser.new_context(
+            locale="zh-CN",viewport={"width":1440,"height":900},
+            record_video_dir=output if record else None,
+            record_video_size={"width":1440,"height":900} if record else None,
+        )
+        page = context.new_page()
+        page.set_default_timeout(25000)
+        try:
+            page.goto(UI)
+            page.locator("form input[type=url]").fill(str(api.base_url).rstrip("/"))
+            page.locator("form input[type=text]").fill("operator")
+            page.get_by_role("button", name="开始使用").click()
+            page.locator(".app-rail").get_by_role("button", name="搜索对话").wait_for()
+            page.goto(UI + "/chat/" + home["agent_id"] + "/" + home["session_id"])
+            field = page.locator("#tour-chat-input textarea")
+            field.fill("镜湖离线演练 " + " ".join(ids))
+            with page.expect_response(
+                lambda r: r.request.method == "POST" and r.url.endswith("/assistant/messages")
+            ) as submitted:
+                field.press("Enter")
+            rid = submitted.value.json()["id"]
+
+            def read():
+                return api.get("/runs/" + rid).raise_for_status().json()
+
+            for _ in range(160):
+                state = read()
+                if state.get("collaboration", {}).get("accepted") == 2:
+                    break
+                time.sleep(0.15)
+            assert state["state"] == "waiting_user" and not state["result"], state
+            page.get_by_role("button", name="批准此步骤").first.wait_for()
+            page.screenshot(path=output / "waiting.png")
+            tasks = page.context.new_page()
+            tasks.goto(UI + "/tasks")
+            selector = f'[data-delegation-run="{rid}"][data-version="{state["version"]}"]'
+            for tab in (page, tasks):
+                panel = tab.locator(selector).first
+                panel.wait_for()
+                assert "2/3" in panel.locator("summary").first.inner_text()
+                for step in state["collaboration"]["steps"]:
+                    if step.get("session_id"):
+                        link = panel.get_by_role("link", name=step["name"]).first
+                        assert link.get_attribute("href").endswith(
+                            f'/{step["agent_id"]}/{step["session_id"]}#{step["run_id"]}'
+                        )
+            tasks.screenshot(path=output / "task-center.png")
+            # Hold the task-center request until the mobile chat has committed.
+            held = []
+            tasks.route("**/delegations/*/actions", lambda route: held.append(route))
+            tasks.get_by_label("请填写原因或补查要求").first.fill("任务页批准")
+            tasks.get_by_role("button", name="批准此步骤").first.click()
+            for _ in range(100):
+                if held:
+                    break
+                tasks.wait_for_timeout(50)
+            assert len(held) == 1
+            page.context.set_offline(True)
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.context.set_offline(False)
+            page.reload()
+            page.get_by_placeholder("输入消息...").wait_for()
+            page.keyboard.press("Escape")
+            page.get_by_role("button", name="批准此步骤").first.wait_for()
+            page.get_by_label("请填写原因或补查要求").first.fill("批准离线样例")
+            page.get_by_role("button", name="批准此步骤").first.scroll_into_view_if_needed()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(path=output / "narrow.png")
+            with page.expect_response(lambda r:r.url.endswith("/actions") and r.request.method == "POST") as approved:
+                page.get_by_role("button", name="批准此步骤").first.click()
+            assert approved.value.status == 200
+            with tasks.expect_response(lambda r:r.url.endswith("/actions") and r.request.method == "POST") as stale:
+                held[0].continue_()
+            assert stale.value.status == 409
+            tasks.close()
+            if record:
+                tasks.video.path().replace(output / "tasks.webm")
+            page.get_by_text("三份镜湖样例均已核对，尚未实测。", exact=True).first.wait_for()
+            for _ in range(120):
+                final = read()
+                if final["state"] == "succeeded":
+                    break
+                time.sleep(0.1)
+            assert final["state"] == "succeeded" and final["collaboration"]["accepted"] == 3, final
+            page.get_by_text("取消执行", exact=True).first.wait_for(state="hidden")
+            page.screenshot(path=output / "reviewed.png")
+            evidence = {
+                "states": [
+                    { "state":snapshot["state"], "version":snapshot["version"],
+                      "accepted":snapshot["collaboration"]["accepted"],
+                      "required":snapshot["collaboration"]["required"],
+                      "quality":(snapshot.get("result") or {}).get("quality") }
+                    for snapshot in (state,final)
+                ],
+                "approval_status":[approved.value.status,stale.value.status],
+            }
+            (output/"verification.json").write_text(json.dumps(evidence,indent=2))
+            audit = api.get("/runs/" + rid + "/collaboration/audit").raise_for_status().json()
+            assert len(audit["reviews"]) == 1
+            assert len([r for r in audit["revisions"] if r["action"] == "approve"]) == 1
+            print("Passed one review, two approvals (200/409), task center, reconnect and narrow layout")
+        except Exception:
+            page.screenshot(path=output / "failure.png")
+            raise
+        finally:
+            context.close()
+            if record:
+                page.video.path().replace(output / "chat.webm")
+            browser.close()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--team", action="store_true")
+    parser.add_argument("--multi-bot", action="store_true")
+    parser.add_argument("--record",action="store_true")
+    parser.add_argument("--output", type=Path, default=Path(".runtime/multi-bot/ui"))
     parser.add_argument("--ui", default=UI, help="where the dev server answers")
     options = parser.parse_args()
     UI = options.ui.rstrip("/")
-    if options.team:
+    if options.multi_bot:
+        verify_delegation(options.output, options.record)
+    elif options.team:
         verify_team()
     else:
         main()

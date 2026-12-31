@@ -3,8 +3,10 @@
 import argparse
 import hashlib
 import os
+import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,16 +15,46 @@ from playwright.sync_api import expect, sync_playwright
 from super_agent.demo import server
 
 
+@contextmanager
+def synthetic_project(enabled):
+    if not enabled:
+        yield None
+        return
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp)
+
+        def git(*args):
+            subprocess.run(
+                ["git", "-C", temp, *args], check=True,
+                env={"PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"},
+            )
+
+        git("init", "-q", "--template=")
+        (path / "role.md").write_text("baseline")
+        git("add", "role.md")
+        git("-c", "user.name=Test", "-c", "user.email=demo@example.com", "commit", "-qm", "base")
+        (path / "role.md").write_text("reviewed")
+        git("add", "role.md")
+        (path / "role.md").write_text("working")
+        index = (path / ".git/index").read_bytes()
+        yield path
+        assert (path / "role.md").read_text() == "working"
+        assert (path / ".git/index").read_bytes() == index
+
+
 def verify(ui, output, collaboration=False, extensions=False):
     output.mkdir(exist_ok=True, parents=True)
     with (
         tempfile.TemporaryDirectory() as temp,
+        synthetic_project(collaboration) as project,
         server(
             Path(temp),
+            snapshot_source=project,
             web_ui=True,
             local_rag=False,
             ui_origin=ui,
             groups=True,
+            multi_bot=collaboration,
             extensions=extensions,
         ) as api,
         sync_playwright() as driver,
@@ -225,9 +257,31 @@ def verify(ui, output, collaboration=False, extensions=False):
                 click("汇总")
                 dialog.get_by_role("button", name="汇总", exact=True).click()
                 page.get_by_text("汇总：", exact=False).first.wait_for()
+                click("群内决策")
+                dialog.get_by_label("决策主题").fill("本周范围")
+                dialog.get_by_label("决策内容").fill("本周仅验收离线样例")
+                dialog.get_by_role("button", name="提交提议").click()
+                dialog.get_by_role("button", name="批准提议").click()
+                dialog.get_by_role("button", name="撤销决策").wait_for()
+                page.reload()
+                click("群内决策")
+                dialog.get_by_text("本周仅验收离线样例", exact=True).wait_for()
+                page.screenshot(path=output / "decision.png")
+                dialog.get_by_role("button", name="撤销决策").click()
+                dialog.get_by_text("本周范围 · 已撤销", exact=True).wait_for()
+                page.keyboard.press("Escape")
                 click("交办")
                 dialog.get_by_label("任务目标").fill("你好")
                 dialog.get_by_label("验收标准").fill("回复问候")
+                dialog.get_by_label("项目材料", exact=True).select_option("files")
+                dialog.get_by_label("只读授权有效分钟数", exact=False).fill("15")
+                dialog.get_by_label("每行一个相对路径", exact=False).fill("role.md")
+                click("预览所选变更")
+                dialog.get_by_text("工作树 · 内容变更", exact=False).wait_for()
+                dialog.get_by_text("暂存区 · 内容变更", exact=False).wait_for()
+                click("保存并核验选定文件")
+                expect(dialog.locator('input[name="baseline"]')).not_to_have_value("")
+                page.screenshot(path=output / "selected-files.png")
                 dialog.get_by_role("button", name="交办", exact=True).click()
                 page.get_by_text("已完成", exact=True).first.wait_for(timeout=25000)
                 page.locator("summary").filter(has_text="你好").first.click()

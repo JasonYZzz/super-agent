@@ -8,13 +8,12 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from math import ceil
 from pathlib import Path
 from statistics import median
 
 import httpx
-import pgserver
 from test_groups import make, path, send, wait
 from test_service import running
 
@@ -23,14 +22,22 @@ from super_agent.settings import Settings
 
 
 @asynccontextmanager
-async def replica(d, url, redis):
+async def replica(d, url, redis, *, marker=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("HARNESS_", "OTEL_"))}
     env.update(
         HARNESS_DATA_DIR=str(Path(d) / "data"),
         HARNESS_GROUP_MODE="on",
-        HARNESS_DATABASE_URL=url,
-        HARNESS_REDIS_URL=redis,
+        HARNESS_MULTI_BOT_MODE="on",
     )
+    if url:
+        env.update(HARNESS_DATABASE_URL=url, HARNESS_REDIS_URL=redis)
+    factory = "super_agent.demo:build_demo_app"
+    if marker:
+        factory = "verify_delegation_crashes:build_fault_app"
+        env["PYTHONPATH"] = (
+            str(Path(__file__).parent.resolve()) + os.pathsep + env.get("PYTHONPATH", "")
+        )
+        env["DELEGATION_CRASH_MARKER"] = str(marker)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         sock.listen()
@@ -38,7 +45,7 @@ async def replica(d, url, redis):
             sys.executable,
             "-m",
             "uvicorn",
-            "super_agent.demo:build_demo_app",
+            factory,
             "--factory",
             "--fd",
             str(sock.fileno()),
@@ -48,9 +55,9 @@ async def replica(d, url, redis):
         )
         try:
             async with httpx.AsyncClient(
-                base_url=f"http://127.0.0.1:{sock.getsockname()[1]}", trust_env=False
+                base_url=f"http://127.0.0.1:{sock.getsockname()[1]}", trust_env=False, timeout=30
             ) as client:
-                for _ in range(100):
+                for _ in range(400):
                     if proc.returncode is not None:
                         raise RuntimeError("API exited during startup")
                     try:
@@ -94,10 +101,108 @@ async def check_crash(d, url, redis):
         print("Passed two process kills, replay, delivery and download")
 
 
+async def check_member_crash(d, url, redis):
+    """Stop one owner at approval and the survivor immediately after publication."""
+    from test_core_runs import assistant
+    from test_core_runs import send as chat
+    from test_core_runs import wait as finish
+    from test_delegation_recovery import member
+    from test_groups import key
+
+    async with replica(d, url, redis) as (first, a), replica(d, url, redis) as (second, b):
+        home = await assistant(a)
+        ids = [await member(a, name) for name in ("Combat", "Environment", "Encounter")]
+        row = await chat(a, home, key(), "镜湖离线演练 " + " ".join(ids))
+        rid = row["id"]
+        root = "/runs/" + rid
+        async with asyncio.timeout(60):
+            while True:
+                row = (await b.get(root)).raise_for_status().json()
+                plan = row.get("collaboration", {})
+                if row["state"] == "waiting_user" and plan.get("accepted") == 2:
+                    break
+                assert row["state"] not in {"failed", "canceled", "succeeded"}, row["state"]
+                await asyncio.sleep(0.2)
+        first.kill()
+        await asyncio.wait_for(first.wait(), timeout=10)
+        pending = next(s for s in plan["steps"] if s.get("approval_pending"))
+        endpoint = root + "/delegations/" + pending["id"] + "/actions"
+        cmd = {
+            "action": "approve",
+            "reason": "离线样例",
+            "request_id": key(),
+            "version": row["version"],
+        }
+        receipt = (await b.post(endpoint, json=cmd)).raise_for_status().json()
+        result = await finish(b, rid, {"succeeded"}, timeout=60)
+        second.kill()
+        await asyncio.wait_for(second.wait(), timeout=10)
+    async with replica(d, url, redis) as (_, c):
+        assert (await c.post(endpoint, json=cmd)).raise_for_status().json() == receipt
+        assert (await c.get(root)).raise_for_status().json() == result
+        audit = (await c.get(root + "/collaboration/audit")).raise_for_status().json()
+        assert len(audit["receipts"]) == len(audit["attempts"]) == 3
+        assert len(audit["reviews"]) == 1 and audit["reviews"][0]["publication"]
+        assert len(audit["calls"]) == 6
+        print("Passed approval failover, publication restart and replay, three member receipts")
+
+
+async def check_delegation(a, b):
+    from unittest.mock import patch
+
+    from agentscope.message import TextBlock
+    from test_core_runs import answer, assistant, invoke, receipts, system_prompt
+    from test_core_runs import send as chat
+    from test_core_runs import wait as finish
+    from test_delegation_recovery import member
+    from test_groups import key
+
+    from super_agent.demo_model import DemoModel
+
+    home = await assistant(a)
+    aid = await member(a)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    reports = []
+
+    async def model(self, model_name, messages, **kwargs):
+        if "InspectionRole" in system_prompt(messages):
+            if not any(x.name == "report_work" for x in receipts(messages)):
+                reports.append(1)
+                return answer(invoke("report_work", decision="answer", text="已核对"))
+        else:
+            entered.set()
+            await release.wait()
+        return answer(TextBlock(text="已完成"))
+
+    with patch.object(DemoModel, "_call_api", model):
+        root = await chat(a, home, key(), "审查")
+        url = "/runs/" + root["id"]
+        try:
+            await asyncio.wait_for(entered.wait(), 10)
+            current = (await b.get(url)).raise_for_status().json()
+            body = {
+                "request_id": key(),
+                "version": current["version"],
+                "tasks": [{"agent_id": aid, "goal": "检查"}],
+            }
+            results = await asyncio.gather(
+                *(client.post(url + "/delegations", json=body) for client in (a, b) * 10)
+            )
+            assert len({r.raise_for_status().text for r in results}) == 1
+        finally:
+            release.set()
+        result = await finish(b, root["id"], {"succeeded"}, timeout=45)
+        assert result["collaboration"]["accepted"] == 1 and len(reports) == 1
+        assert result == (await a.get(url)).raise_for_status().json()
+    print("Passed multi-bot concurrent admission, single dispatch and review")
+
+
 async def run(d, url, redis, samples):
     cfg = Settings(
         data_dir=Path(d) / "data",
         group_mode="on",
+        multi_bot_mode="on",
         group_automations=True,
         group_connectors=["webhook"],
         database_url=url,
@@ -106,10 +211,12 @@ async def run(d, url, redis, samples):
     await migrate(cfg)
     await migrate(cfg)
     await check_crash(d, url, redis)
+    await check_member_crash(d, url, redis)
     async with running(cfg) as (_, a), running(cfg) as (_, b):
         from test_collaboration import current, edit, post
         from test_groups import BASE, key
 
+        await check_delegation(a, b)
         group = await edit(a, await make(a), relay=True)
         topic = await post(
             b, BASE + "/" + group["id"] + "/rooms", revision=group["revision"], name="P1"
@@ -221,31 +328,34 @@ async def run(d, url, redis, samples):
                 )
 
 
+@contextmanager
+def disposable_database(d):
+    import pgserver
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    r = subprocess.Popen(
+        ["redis-server", "--port", str(port), "--bind", "127.0.0.1", "--save", "", "--dir", d],
+        stdout=subprocess.DEVNULL,
+    )
+    try:
+        with pgserver.get_server(d + "/postgres") as pg:
+            assert r.poll() is None
+            yield (
+                pg.get_uri().replace("postgresql://", "postgresql+asyncpg://"),
+                f"redis://127.0.0.1:{port}",
+            )
+    finally:
+        r.terminate()
+        r.wait()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--samples", type=int, default=20)
     options = parser.parse_args()
     if options.samples < 1:
         parser.error("--samples must be positive")
-    with tempfile.TemporaryDirectory() as d:
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
-        r = subprocess.Popen(
-            ["redis-server", "--port", str(port), "--bind", "127.0.0.1", "--save", "", "--dir", d],
-            stdout=subprocess.DEVNULL,
-        )
-        try:
-            with pgserver.get_server(d + "/postgres") as pg:
-                assert r.poll() is None
-                asyncio.run(
-                    run(
-                        d,
-                        pg.get_uri().replace("postgresql://", "postgresql+asyncpg://"),
-                        f"redis://127.0.0.1:{port}",
-                        options.samples,
-                    )
-                )
-        finally:
-            r.terminate()
-            r.wait()
+    with tempfile.TemporaryDirectory() as d, disposable_database(d) as (url, redis):
+        asyncio.run(run(d, url, redis, options.samples))
