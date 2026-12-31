@@ -9,6 +9,7 @@ import { assistantScope } from '@/api/runs';
 import { AgentDialog } from '@/components/dialog/AgentDialog';
 import { EditAgentDialog } from '@/components/dialog/EditAgentDialog';
 import { BotAvatar } from '@/components/form/BotAvatar';
+import { ProjectDesk } from '@/components/projects/ProjectDesk';
 import { DeskModel } from '@/components/select/DeskModel';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -17,7 +18,7 @@ import { useHarnessCapabilities } from '@/hooks/useHarnessCapabilities';
 import { useWorkbenchDefaults } from '@/hooks/useWorkbenchDefaults';
 import { useTranslation } from '@/i18n/useI18n';
 import { ImportRole } from '@/pages/groups/BotHome';
-import { useGroupMode, useCollaboration } from '@/pages/groups/data';
+import { useRoleDefaults, useGroupMode, useCollaboration } from '@/pages/groups/data';
 
 interface NativeTeam extends TeamRecord {
 	leader_agent_id: string;
@@ -33,6 +34,17 @@ function AssembleTeam({ agents, created }: { agents: AgentView[]; created: () =>
 	const [leader, setLeader] = useState('');
 	const [members, setMembers] = useState<string[]>([]);
 	const [model, setModel] = useState<ChatModelConfig | null>(null);
+	const profiles = useRoleDefaults();
+	const overridesEnabled = useCollaboration()?.multi_bot?.write === true;
+	const [overrides, setOverrides] = useState<Record<string, ChatModelConfig | null>>({});
+	const chosen = members.filter((id) => overrides[id]);
+	const overrideBlocked = chosen.length > 0 && !overridesEnabled;
+	function disambiguate(agent: AgentView) {
+		const name = agent.data.name;
+		return mine.filter((a) => a.data.name === name).length > 1
+			? name + ' · ' + agent.id.slice(-8)
+			: name;
+	}
 	const [error, setError] = useState('');
 	const [busy, setBusy] = useState(false);
 	const key = useRef('');
@@ -47,6 +59,7 @@ function AssembleTeam({ agents, created }: { agents: AgentView[]; created: () =>
 			setDescription('');
 			setLeader(mine[0]?.id ?? '');
 			setMembers([]);
+			setOverrides({});
 			setModel(defaults.model);
 			setError('');
 			key.current = crypto.randomUUID();
@@ -54,7 +67,7 @@ function AssembleTeam({ agents, created }: { agents: AgentView[]; created: () =>
 		setOpen(next);
 	}
 	async function submit() {
-		if (busy || !name.trim() || !leader || !members.length || !model) return;
+		if (busy || overrideBlocked || !name.trim() || !leader || !members.length || !model) return;
 		setBusy(true);
 		setError('');
 		try {
@@ -66,6 +79,13 @@ function AssembleTeam({ agents, created }: { agents: AgentView[]; created: () =>
 					leader,
 					members,
 					model,
+					...(chosen.length
+						? {
+								member_models: Object.fromEntries(
+									chosen.map((id) => [id, overrides[id]]),
+								),
+							}
+						: {}),
 					request_id: key.current,
 				},
 				undefined,
@@ -123,12 +143,13 @@ function AssembleTeam({ agents, created }: { agents: AgentView[]; created: () =>
 							value={leader}
 							onChange={(e) => {
 								setLeader(e.target.value);
+								setOverrides({ ...overrides, [e.target.value]: null });
 								setMembers(members.filter((id) => id !== e.target.value));
 							}}
 						>
 							{mine.map((a) => (
 								<option key={a.id} value={a.id}>
-									{a.data.name}
+									{disambiguate(a)}
 								</option>
 							))}
 						</select>
@@ -140,15 +161,17 @@ function AssembleTeam({ agents, created }: { agents: AgentView[]; created: () =>
 								<input
 									type="checkbox"
 									checked={members.includes(a.id)}
-									onChange={(e) =>
+									onChange={(e) => {
+										if (!e.target.checked)
+											setOverrides({ ...overrides, [a.id]: null });
 										setMembers(
 											e.target.checked
 												? [...members, a.id]
 												: members.filter((id) => id !== a.id),
-										)
-									}
+										);
+									}}
 								/>
-								{a.data.name}
+								{disambiguate(a)}
 							</label>
 						))}
 						{!choices.length && (
@@ -159,11 +182,57 @@ function AssembleTeam({ agents, created }: { agents: AgentView[]; created: () =>
 						{t('people.teamModel')}
 						<DeskModel value={model} onChange={setModel} />
 					</div>
+					{(overridesEnabled || overrideBlocked) && model && members.length > 0 && (
+						<fieldset className="grid gap-3 rounded-lg border p-3">
+							<legend>{t('people.memberModels')}</legend>
+							{choices
+								.filter((a) => members.includes(a.id))
+								.map((a) => (
+									<div key={a.id} className="grid min-w-0 gap-1">
+										<label className="flex items-center gap-2">
+											<input
+												type="checkbox"
+												checked={!!overrides[a.id]}
+												onChange={(e) =>
+													setOverrides({
+														...overrides,
+														[a.id]: e.target.checked ? model : null,
+													})
+												}
+											/>
+											{t('people.pinMember', { name: disambiguate(a) })}
+										</label>
+										{overrides[a.id] ? (
+											<DeskModel
+												value={overrides[a.id]}
+												onChange={(next) =>
+													setOverrides({ ...overrides, [a.id]: next })
+												}
+											/>
+										) : (
+											<small className="break-all text-muted-foreground">
+												{profiles[a.id]
+													? t('collab.profile') +
+														' · ' +
+														profiles[a.id].model
+													: t('people.fromTeam', { model: model.model })}
+											</small>
+										)}
+									</div>
+								))}
+						</fieldset>
+					)}
+					{overrideBlocked && <p role="alert">{t('people.overrideBlocked')}</p>}
 					{error && <p role="alert">{error}</p>}
 					<Button
 						type="submit"
 						disabled={
-							busy || !model || !name.trim() || !members.length || members.length > 20
+							busy ||
+							overrideBlocked ||
+							!model ||
+							!name.trim() ||
+							!members.length ||
+							members.length > 20
 						}
 					>
 						{t(busy ? 'common.creating' : 'people.createTeam')}
@@ -195,6 +264,7 @@ export function AssistantRoster() {
 						{t('people.newAgent')}
 					</Button>
 				</AgentDialog>
+				<ProjectDesk />
 				{!!p1 && groupMode === 'on' && <ImportRole refresh={() => void refetch()} />}
 				{groupMode !== 'off' && (
 					<Button asChild variant="outline">

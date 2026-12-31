@@ -17,6 +17,7 @@ import {
 } from './data';
 import type { Asset } from './data';
 import { FileLink } from './FileLink';
+import { RoomDecisions } from './RoomDecisions';
 import { client } from '@/api/client';
 import { runApi } from '@/api/runs';
 import { Button } from '@/components/ui/button';
@@ -104,6 +105,198 @@ export function Topics({ g, writable }: { g: Group; writable: boolean }) {
 	);
 }
 
+type FileInspection = {
+	fingerprint: string;
+	size: number;
+	protected_bytes: number;
+	changes: Record<
+		string,
+		{
+			index: string;
+			work: string;
+			index_from?: string;
+			work_from?: string;
+			binary: boolean;
+			size: number;
+			mode?: string;
+			index_mode?: string;
+		}
+	>;
+};
+
+function BaselineSelection() {
+	const { t } = useTranslation();
+	const [mode, setMode] = useState('none');
+	const [files, setFiles] = useState('');
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState('');
+	const [saved, setSaved] = useState<{ id: string; size: number }>();
+	const [inspection, setInspection] = useState<FileInspection>();
+	const root = '/workbench/project-snapshots';
+	const preview = useQuery({
+		queryKey: [...groupKey(), 'snapshot-preview'],
+		enabled: mode === 'files',
+		queryFn: () =>
+			client.get<{
+				head: string;
+				files: number;
+				bytes: number;
+				excess: number;
+				untracked: number;
+				staged: number;
+			}>(root + '/preview'),
+	});
+	const info = preview.data;
+	const names = files
+		.split('\n')
+		.map((s) => s.trim())
+		.filter(Boolean);
+	async function protect() {
+		if (!info || !names.length) return;
+		setBusy(true);
+		setError('');
+		try {
+			if (!inspection) {
+				setInspection(
+					await client.post<FileInspection>(root + '/inspect', {
+						head: info.head,
+						names,
+						request_id: requestId(),
+					}),
+				);
+				return;
+			}
+			const result = await client.post<{ id: string; size: number }>(root, {
+				fingerprint: inspection.fingerprint,
+				head: info.head,
+				names,
+				request_id: requestId(),
+			});
+			setSaved(result);
+		} catch (e) {
+			setSaved(undefined);
+			setInspection(undefined);
+			setError(errorLabel(e));
+			void preview.refetch();
+		} finally {
+			setBusy(false);
+		}
+	}
+	return (
+		<fieldset className="grid min-w-0 gap-2 rounded-lg border p-3">
+			<legend>{t('delegation.materials')}</legend>
+			<select
+				className={control}
+				disabled={busy}
+				value={mode}
+				aria-label={t('delegation.materials')}
+				onChange={(e) => {
+					setMode(e.target.value);
+					setSaved(undefined);
+					setInspection(undefined);
+					setError('');
+				}}
+			>
+				<option value="none">{t('delegation.noFiles')}</option>
+				<option value="head">{t('groups.snapshot')}</option>
+				<option value="files">{t('delegation.selection')}</option>
+			</select>
+			{mode === 'head' && <input type="hidden" name="code" value="true" />}
+			{mode === 'files' && (
+				<>
+					{info && (
+						<p className="text-xs text-muted-foreground">
+							HEAD {info.head.slice(0, 10)} · {t('delegation.inventory', info)}
+						</p>
+					)}
+					{info && info.excess > 0 && (
+						<p>{t('delegation.excess', { size: info.excess })}</p>
+					)}
+					<label>
+						{t('delegation.grant')}
+						<input
+							type="number"
+							className={control}
+							name="minutes"
+							min={1}
+							max={1440}
+							required
+							defaultValue="60"
+						/>
+					</label>
+					<label>
+						{t('delegation.paths')}
+						<textarea
+							className={control}
+							required
+							value={files}
+							disabled={busy}
+							onChange={(e) => {
+								setFiles(e.target.value);
+								setSaved(undefined);
+								setInspection(undefined);
+								setError('');
+							}}
+						/>
+					</label>
+					<Button
+						type="button"
+						disabled={!info || !names.length || busy}
+						variant="outline"
+						onClick={() => void protect()}
+					>
+						{inspection ? t('delegation.protect') : t('delegation.inspect')}
+					</Button>
+					{inspection && (
+						<div className="space-y-1 text-xs">
+							<p>
+								{t('delegation.bytes', {
+									work: inspection.size,
+									total: inspection.protected_bytes,
+								})}
+							</p>
+							<ul className="max-h-40 space-y-1 overflow-y-auto break-all">
+								{Object.entries(inspection.changes).map(([name, item]) => (
+									<li key={name}>
+										<strong>{name}</strong> · {item.size} B{' '}
+										{item.binary && t('delegation.binary')}
+										<div>
+											{t('delegation.index')} ·{' '}
+											{t('delegation.' + item.index)} {item.index_mode}{' '}
+											{item.index_from && '← ' + item.index_from}
+										</div>
+										<div>
+											{t('delegation.tree')} · {t('delegation.' + item.work)}{' '}
+											{item.mode} {item.work_from && '← ' + item.work_from}
+										</div>
+									</li>
+								))}
+							</ul>
+						</div>
+					)}
+					{(preview.error || error) && (
+						<p role="alert">{error || errorLabel(preview.error)}</p>
+					)}
+					<label className="text-xs">
+						{t('delegation.selected')}
+						<input
+							className={control}
+							readOnly
+							name="baseline"
+							value={saved?.id ?? ''}
+						/>
+					</label>
+					{saved && (
+						<p>
+							{names.length} · {saved.size} B
+						</p>
+					)}
+				</>
+			)}
+		</fieldset>
+	);
+}
+
 export function PostActions({ g, p }: { g: Group; p: Post }) {
 	const { t } = useTranslation();
 	const cache = useQueryClient();
@@ -114,6 +307,7 @@ export function PostActions({ g, p }: { g: Group; p: Post }) {
 	const attempt = useRef({ key: '', id: '' });
 	const features = useCollaboration();
 	const summary = action === 'summary';
+	const [proposal, setProposal] = useState<Post['turns'][number]>();
 	async function run(action: string, data: Record<string, unknown>) {
 		setBusy(true);
 		setErr('');
@@ -137,6 +331,7 @@ export function PostActions({ g, p }: { g: Group; p: Post }) {
 	}
 	return (
 		<div className="mt-2 flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-xs text-muted-foreground">
+			{features?.multi_bot?.knowledge && <RoomDecisions group={g} post={p} />}
 			{p.budget?.enabled && (
 				<span>
 					{t('groups.relay')} {p.budget.used}/{p.budget.max_steps} · {p.budget.tokens} +{' '}
@@ -148,8 +343,21 @@ export function PostActions({ g, p }: { g: Group; p: Post }) {
 				.map((s) => (
 					<span key={s.id}>
 						{t('groups.summary')} · {t('groups.' + s.state)}{' '}
+						{s.responded != null && (
+							<>
+								{s.responded} {t('delegation.responses')} · {s.accepted}{' '}
+								{t('delegation.accepted')} ·{' '}
+							</>
+						)}
 						{Object.keys(s.missing ?? {})
-							.map((id) => g.members.find((m) => m.id === id)?.name)
+							.map((id) =>
+								[
+									g.members.find((m) => m.id === id)?.name,
+									t('delegation.' + s.missing?.[id], {
+										defaultValue: s.missing?.[id] ?? '',
+									}),
+								].join(' '),
+							)
 							.join(' · ')}
 					</span>
 				))}
@@ -177,10 +385,39 @@ export function PostActions({ g, p }: { g: Group; p: Post }) {
 					{t('groups.summary')}
 				</button>
 			)}
+			{features?.assignments &&
+				p.turns
+					.filter((r) => r.proposal === 'pending')
+					.map((r) => (
+						<div key={r.id} className="flex flex-wrap gap-3">
+							<button
+								disabled={busy}
+								onClick={() => {
+									setProposal(r);
+									setMid(r.member_id);
+									setAction('assign');
+									setErr('');
+								}}
+							>
+								{t('delegation.proposal')} · {r.name}
+							</button>
+							<button
+								disabled={busy}
+								onClick={() =>
+									void run('proposals/' + r.id + '/decline', {
+										version: r.version,
+									})
+								}
+							>
+								{t('delegation.dismiss')}
+							</button>
+						</div>
+					))}
 			{features?.assignments && (
 				<button
 					className="inline-flex items-center gap-1 hover:text-foreground"
 					onClick={() => {
+						setProposal(undefined);
 						setAction('assign');
 						setErr('');
 					}}
@@ -206,6 +443,14 @@ export function PostActions({ g, p }: { g: Group; p: Post }) {
 						onSubmit={(e) => {
 							e.preventDefault();
 							const f = new FormData(e.currentTarget);
+							if (f.has('baseline') && f.get('skill')) {
+								setErr(t('delegation.noSkill'));
+								return;
+							}
+							if (f.has('baseline') && !f.get('baseline')) {
+								setErr(t('delegation.needProtection'));
+								return;
+							}
 							void run(
 								action,
 								summary
@@ -217,10 +462,16 @@ export function PostActions({ g, p }: { g: Group; p: Post }) {
 										}
 									: {
 											member_id: mid || null,
+											proposal_id: proposal?.id,
+											proposal_version: proposal?.version,
 											goal: f.get('goal'),
 											acceptance: f.get('criteria'),
 											skill: f.get('skill'),
 											code: f.has('code'),
+											baseline: f.get('baseline') || undefined,
+											read_seconds: f.has('baseline')
+												? Number(f.get('minutes')) * 60
+												: undefined,
 											files: f.getAll('file'),
 											share_text: f.has('text'),
 											replies: f.getAll('reply'),
@@ -233,12 +484,14 @@ export function PostActions({ g, p }: { g: Group; p: Post }) {
 							<select
 								className={control}
 								value={mid}
+								disabled={!summary && !!proposal}
 								onChange={(e) => setMid(e.target.value)}
 							>
 								{!summary && <option value="">{t('groups.human')}</option>}
 								{g.members.map((m) => (
 									<option disabled={m.paused} key={m.id} value={m.id}>
-										{m.name}
+										{m.name} · {m.model?.model} ·{' '}
+										{t('collab.' + (m.model_source ?? 'member'))}
 									</option>
 								))}
 							</select>
@@ -286,6 +539,7 @@ export function PostActions({ g, p }: { g: Group; p: Post }) {
 									<textarea
 										className={control}
 										name="goal"
+										defaultValue={proposal?.text}
 										required
 										maxLength={8000}
 									/>
@@ -303,10 +557,15 @@ export function PostActions({ g, p }: { g: Group; p: Post }) {
 										pattern="[a-zA-Z0-9_\-]*"
 									/>
 								</label>
-								{features?.code && (
-									<label>
-										<input type="checkbox" name="code" /> {t('groups.snapshot')}
-									</label>
+								{features?.multi_bot?.snapshots && mid ? (
+									<BaselineSelection />
+								) : (
+									features?.code && (
+										<label>
+											<input type="checkbox" name="code" />{' '}
+											{t('groups.snapshot')}
+										</label>
+									)
 								)}
 								<fieldset className="grid min-w-0 gap-2 rounded-lg border p-3">
 									<legend>{t('groups.share')}</legend>
@@ -329,7 +588,7 @@ export function PostActions({ g, p }: { g: Group; p: Post }) {
 										))}
 								</fieldset>
 								<p className="text-xs text-muted-foreground">
-									{t('groups.privateRun')}
+									{t('groups.privateRun')} {t('delegation.private')}
 								</p>
 							</>
 						)}

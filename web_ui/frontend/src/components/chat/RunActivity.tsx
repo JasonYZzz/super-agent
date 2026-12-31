@@ -13,6 +13,7 @@ import {
 	type Run,
 } from '@/api/runs';
 import { ActivityDuration } from '@/components/chat/ASMessageBubble';
+import { DelegationPanel } from '@/components/chat/DelegationPanel';
 import { RunContextNote } from '@/components/chat/RunContextNote';
 import {
 	stageForToolName,
@@ -120,6 +121,7 @@ export function RunActivity({
 
 	return (
 		<div className="min-w-0 text-sm">
+			{run.collaboration && <DelegationPanel run={run} plan={run.collaboration} />}
 			{result ? null : (
 				<div className="grid gap-3 px-0 py-3">
 					<div className="flex items-start gap-2.5">

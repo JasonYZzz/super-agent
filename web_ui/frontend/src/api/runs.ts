@@ -31,6 +31,69 @@ export function containsCredential(text: string): boolean {
 }
 
 export interface Run {
+	phase?: string;
+	collaboration?: {
+		required: number;
+		responded: number;
+		accepted: number;
+		member_tokens: number | null;
+		member_usage?: {
+			reserved: number;
+			settled: number;
+			unknown: number;
+			tokens: number;
+			cost: number | null;
+		} | null;
+		member_call_limit?: number;
+		root_usage?: {
+			leader_tokens: number | null;
+			total_tokens: number | null;
+			cost: number | null;
+		};
+		root_deadline?: number | null;
+		followups?: { id: string; step: string; cause: string }[];
+		phase: string;
+		review_id?: string;
+		conflicts?: Record<string, { step: string; name: string; value: string; digest: string }[]>;
+		resolution?: { reason: string; actor: string };
+		steps: {
+			id: string;
+			name: string;
+			intent: string;
+			goal: string;
+			agent_id: string;
+			session_id?: string;
+			run_id?: string;
+			reason?: string;
+			state: string;
+			deadline: number;
+			deadline_kind?: string;
+			last_reminder?: number;
+			overdue?: boolean;
+			approval_pending?: boolean;
+			reconciled?: boolean;
+			acceptance?: string;
+			model?: string;
+			model_source?: string;
+			project?: string;
+			grant?: string;
+			runtime?: string;
+			stage?: string;
+			paths?: string[];
+			acceptance_hash?: string;
+			access?: string;
+			queued_at?: number;
+			started_at?: number;
+			finished_at?: number;
+			tokens?: number;
+			effort?: string;
+			depends_on?: string[];
+			artifacts?: string[];
+			label?: string;
+			attempt: number;
+			digest?: string;
+		}[];
+	};
 	editable?: boolean;
 	edit_source?: { session_id: string; run_id?: string; message_id: string };
 	created: number;
@@ -179,6 +242,24 @@ export const needsAttention = (run: Run) =>
 
 /** Why a run is paused, or what it is doing, in the user's words. */
 export const runHeading = (run: Run, t: Translate) => {
+	if (
+		run.collaboration &&
+		!terminal(run.state) &&
+		['running', 'waiting_user', 'queued'].includes(run.state)
+	)
+		return (
+			t('delegation.' + run.collaboration.phase) +
+			' · ' +
+			run.collaboration.responded +
+			'/' +
+			run.collaboration.required +
+			' ' +
+			t('delegation.responses') +
+			' · ' +
+			run.collaboration.accepted +
+			' ' +
+			t('delegation.accepted')
+		);
 	if (consentRecorded(run)) return t('run.consentRecorded');
 	if (run.state === 'waiting_user')
 		return run.reason && waitingReasons.includes(run.reason)

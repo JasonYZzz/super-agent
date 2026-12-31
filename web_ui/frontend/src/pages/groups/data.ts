@@ -11,6 +11,7 @@ export interface Member {
 	name: string;
 	agent_id: string;
 	model: ChatModelConfig;
+	model_source?: string;
 	paused: boolean;
 }
 export interface Group {
@@ -46,7 +47,8 @@ export interface Extensions {
 }
 export interface Turn {
 	origin?: string;
-	decision?: 'answer' | 'decline';
+	decision?: 'answer' | 'decline' | 'insufficient';
+	proposal?: string;
 	kind?: string;
 	parent_name?: string;
 	blocked?: string;
@@ -82,7 +84,13 @@ export interface Post {
 		cap: number;
 		closed: boolean;
 	};
-	summaries?: { id: string; state: string; missing?: Record<string, string> }[];
+	summaries?: {
+		responded?: number;
+		accepted?: number;
+		id: string;
+		state: string;
+		missing?: Record<string, string>;
+	}[];
 	id: string;
 	seq: number;
 	text: string;
@@ -133,12 +141,36 @@ export function useCollaboration() {
 			client.get<{
 				groups: 'off' | 'on' | 'readonly';
 				code?: boolean;
+				multi_bot?: {
+					write?: boolean;
+					projects?: boolean;
+					handoff?: boolean;
+					operations?: boolean;
+					channels?: boolean;
+					sharing?: boolean;
+					snapshots: boolean;
+					knowledge: boolean;
+					device_tokens: boolean;
+				};
 				collaboration?: number;
 				extensions?: Extensions;
 				assignments?: boolean;
 				relay?: boolean;
 			}>('/workbench/capabilities'),
 	}).data;
+}
+export function useRoleDefaults() {
+	const enabled = !!useCollaboration()?.multi_bot?.write;
+	return (
+		useQuery({
+			queryKey: ['role-defaults', ...assistantScope()],
+			enabled,
+			queryFn: () =>
+				client.get<Record<string, { model: string; type: string; effort?: string }>>(
+					'/workbench/role-defaults',
+				),
+		}).data ?? {}
+	);
 }
 export function useGroupMode() {
 	return useCollaboration()?.groups ?? 'off';

@@ -5,6 +5,7 @@ import type { AgentView, TeamDetailResponse, TeamMemberInfo } from '@/api';
 import type { Run } from '@/api/runs';
 import { BotAvatar } from '@/components/form/BotAvatar';
 import { PanelEmpty } from '@/components/panel/PanelEmpty';
+import { ProjectDesk } from '@/components/projects/ProjectDesk';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n/useI18n';
 import { cn } from '@/lib/utils';
@@ -163,6 +164,7 @@ export function TeamPanel({ team, currentSessionId, review, leader }: TeamPanelP
 		<div className="flex flex-col flex-1 min-h-0 gap-y-3 text-sm overflow-y-auto">
 			<div className="shrink-0 px-2">
 				<span className="truncate text-sm font-medium">{team.team.data.name}</span>
+				<ProjectDesk />
 			</div>
 
 			{team.leader_agent && (

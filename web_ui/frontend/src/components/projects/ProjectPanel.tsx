@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { client } from '@/api/client';
 import { assistantScope, runApi } from '@/api/runs';
 import { DocumentPreview } from '@/components/dialog/DocumentPreview';
+import { ProjectDesk } from '@/components/projects/ProjectDesk';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { DocumentDrawerContext } from '@/hooks/useDocumentDrawer';
@@ -265,6 +266,7 @@ export function ProjectPanel({ agent, session }: Scope) {
 			{current && (
 				<div className="px-1">
 					<p className="truncate font-medium">{current.name}</p>
+					<ProjectDesk project={current.id} />
 					{current.root ? (
 						<details className="text-xs text-muted-foreground">
 							<summary

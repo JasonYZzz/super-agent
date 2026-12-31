@@ -40,7 +40,13 @@ export function RunInbox({
 		refetchInterval: 10_000,
 	});
 	const runs = inbox.data;
-	const awaiting = runs?.filter(needsAttention) ?? [];
+	const awaiting =
+		runs?.filter(
+			(run) =>
+				needsAttention(run) ||
+				(!['canceling', 'canceled', 'failed', 'succeeded'].includes(run.state) &&
+					run.collaboration?.followups?.length),
+		) ?? [];
 	const [open, setOpen] = useState(false);
 	const before = useRef<Map<string, Run> | null>(null);
 
@@ -141,6 +147,16 @@ export function RunInbox({
 									</span>
 									<span className="truncate text-xs text-muted-foreground">
 										{subject(run)}
+										{run.collaboration?.followups?.map((f) => (
+											<span className="block" key={f.id}>
+												{
+													run.collaboration?.steps.find(
+														(s) => s.id === f.step,
+													)?.name
+												}{' '}
+												· {t('delegation.' + f.cause)}
+											</span>
+										))}
 									</span>
 								</button>
 							</li>

@@ -2,7 +2,15 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 
-import { useCollaboration, groupKey, groups, requestId, errorLabel, type Group } from './data';
+import {
+	useRoleDefaults,
+	useCollaboration,
+	groupKey,
+	groups,
+	requestId,
+	errorLabel,
+	type Group,
+} from './data';
 import type { ChatModelConfig } from '@/api';
 import { client } from '@/api/client';
 import { assistantScope } from '@/api/runs';
@@ -24,6 +32,7 @@ export function EditGroup({ group: g, close }: { group?: Group; close: () => voi
 	const { t } = useTranslation();
 	const { agents } = useAgents();
 	const features = useCollaboration();
+	const profiles = useRoleDefaults();
 	const cache = useQueryClient();
 	const navigate = useNavigate();
 	const teams = useQuery({
@@ -79,6 +88,7 @@ export function EditGroup({ group: g, close }: { group?: Group; close: () => voi
 			members: ids.map((agent_id) => ({
 				agent_id,
 				model: models[agent_id] ?? model,
+				inherit: !!features?.multi_bot?.write && !models[agent_id],
 				paused: paused.includes(agent_id),
 			})),
 			archived: archive,
@@ -226,7 +236,15 @@ export function EditGroup({ group: g, close }: { group?: Group; close: () => voi
 									{checked && (
 										<details className="mt-1 ml-6 text-xs text-muted-foreground">
 											<summary className="cursor-pointer">
-												{(models[id] ?? model)?.model ||
+												{t(
+													models[id]
+														? 'collab.member'
+														: profiles[id]
+															? 'collab.profile'
+															: 'collab.workspace',
+												)}{' '}
+												·
+												{(models[id] ?? profiles[id] ?? model)?.model ||
 													t('groups.pickModel')}
 											</summary>
 											<DeskModel
