@@ -474,6 +474,32 @@ async def test_group_late_callback_and_queue(tmp_path, monkeypatch):
         (await c.post(path(g) + "/stop", json=stop)).raise_for_status()
         release.set()
         assert await Dispatcher(core).change(caught[0], "completed", text="late") is None
+        # Interrupt another stale callback exactly after it obtains the room
+        # lock. The transaction must finish before the next admission.
+        from super_agent.groups import dispatch
+
+        lock_held = asyncio.Event()
+        resume = asyncio.Event()
+        checked = asyncio.Event()
+        lookup = dispatch.room
+
+        async def hold_lock(*args, **kwargs):
+            result = await lookup(*args, **kwargs)
+            if kwargs.get("lock"):
+                lock_held.set()
+                await resume.wait()
+                checked.set()
+            return result
+
+        with monkeypatch.context() as mp:
+            mp.setattr(dispatch, "room", hold_lock)
+            late = asyncio.create_task(Dispatcher(core).change(caught[0], "completed", text="late"))
+            await asyncio.wait_for(lock_held.wait(), 5)
+            late.cancel()
+            resume.set()
+            with pytest.raises(asyncio.CancelledError):
+                await late
+            assert checked.is_set()
         async with core.store.engine.connect() as conn:
             closed = await one(conn, turns, id=caught[0]["id"])
             assert closed["state"] == "stopped" and not closed["text"]

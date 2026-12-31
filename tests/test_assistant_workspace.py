@@ -1,3 +1,4 @@
+import asyncio
 from uuid import uuid4
 
 from agentscope.app._tool import TeamSay
@@ -89,6 +90,11 @@ async def test_assemble_native_team_and_search_visible_messages(tmp_path, monkey
             await client.post(f"/sessions/{member['id']}/interrupt", params={"agent_id": agent})
         ).raise_for_status()
         await status(client, ids, "idle")
+        # Interrupting a member also wakes the leader. Let the native turn
+        # finish its workspace probes before closing the application's loop.
+        for sid in (member["id"], team["session_id"]):
+            if task := core.native.chat_run_registry.get(sid):
+                await asyncio.wait_for(asyncio.shield(task), 10)
 
         async def another_owner(request):
             return Principal("another-owner", False)

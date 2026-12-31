@@ -600,3 +600,246 @@ async def test_item_plugin_restart_parallel_supplements_and_wrong_mount(tmp_path
             )
         marker.write_bytes(saved)
         assert (await bridge(c, live, "confirm.view"))["ok"]
+
+
+async def test_summary_preserves_limitations(tmp_path, monkeypatch):
+    import json
+
+    from agentscope.message import TextBlock
+    from test_core_runs import answer
+
+    from super_agent.demo_model import DemoModel
+
+    lengths = [1035, 1977, 4493]
+    capture = []
+
+    async def model(self, model_name, messages, **kwargs):
+        data = json.loads(messages[-1].get_content_blocks("text")[0].text)
+        if "evidence" in data:
+            capture.extend(sorted(len(e["text"]) for e in data["evidence"]))
+            assert all(e["text"].endswith("尚未实测") for e in data["evidence"])
+            return answer(TextBlock(text="汇总"))
+        return answer(TextBlock(text="甲" * (lengths.pop() - 4) + "尚未实测"))
+
+    monkeypatch.setattr(DemoModel, "_call_api", model)
+    async with running(Settings(group_mode="on", data_dir=tmp_path)) as (_app, c):
+        g = await make(c, mode="all")
+        p = await send(c, g, "请核查")
+        await wait(c, g, p, ["completed"] * 3)
+        mids = [m["id"] for m in g["members"]]
+        (
+            await c.post(
+                "/workbench/posts/" + p["post_id"] + "/summary",
+                json={"request_id": key(), "revision": 1, "member_id": mids[0], "required": mids},
+            )
+        ).raise_for_status()
+        await wait(c, g, p, ["completed"] * 4)
+        assert capture == [1035, 1977, 4493]
+
+
+async def test_declined_peer_is_missing_for_strict_summary(tmp_path):
+
+    async with running(Settings(group_mode="on", data_dir=tmp_path)) as (_, c):
+        g = await edit(c, await make(c), relay=True)
+        p = await send(c, g, "请教并拒绝")
+        turns = await wait(c, g, p, ["completed"] * 3)
+        declined = next(t for t in turns if t.get("decision") == "decline")
+        body = {
+            "request_id": key(),
+            "revision": g["revision"],
+            "member_id": g["members"][0]["id"],
+            "required": [declined["member_id"]],
+            "allow_missing": False,
+        }
+        plan = (
+            (await c.post("/workbench/posts/" + p["post_id"] + "/summary", json=body))
+            .raise_for_status()
+            .json()
+        )
+        assert plan["state"] == "incomplete"
+        view = (await c.get(path(g) + "/posts")).json()["items"][0]
+        assert view["summaries"][0]["missing"] == {declined["member_id"]: "decline"}
+        assert not view["summaries"][0]["selected"]
+        assert view["summaries"][0]["responded"] == 1
+        assert view["summaries"][0]["accepted"] == 0
+
+
+async def test_proposal_needs_explicit_confirmation(tmp_path, monkeypatch):
+    from agentscope.message import TextBlock
+    from test_core_runs import answer, invoke, system_prompt
+
+    from super_agent.demo_model import DemoModel
+
+    jobs = []
+
+    async def model(self, model_name, messages, **kwargs):
+        if "group-discussion-v1" in system_prompt(messages):
+            return answer(invoke("propose_execution", text="请核对样本"))
+        from test_core_runs import receipts
+
+        if not receipts(messages):
+            return answer(invoke("read_source", source="input"))
+        assert "selected-marker" in str(receipts(messages))
+        assert "omitted-marker" not in str(messages)
+        jobs.append(1)
+        return answer(TextBlock(text="私有分析 [input] selected-marker"))
+
+    monkeypatch.setattr(DemoModel, "_call_api", model)
+    async with running(Settings(group_mode="on", multi_bot_mode="on", data_dir=tmp_path)) as (_, c):
+        g = await make(c)
+        for decline in (True, False):
+            files = []
+            for name in ("selected", "omitted"):
+                f = await c.post(
+                    path(g) + "/assets", files={"file": (name + ".md", (name + "-marker").encode())}
+                )
+                files.append(f.raise_for_status().json()["id"])
+            p = await send(c, g, "讨论", files)
+            (t,) = await wait(c, g, p, ["completed"])
+            assert t["proposal"] == "pending" and not jobs
+            url = "/workbench/posts/" + p["post_id"]
+            data = {
+                "revision": 1,
+                "request_id": key(),
+                "member_id": t["member_id"],
+                "proposal_id": t["id"],
+                "proposal_version": t["version"],
+                "files": files[:1],
+                "goal": t["text"],
+            }
+            if decline:
+                await post(
+                    c, url + "/proposals/" + t["id"] + "/decline", revision=1, version=t["version"]
+                )
+            else:
+                r = (await c.post(url + "/assign", json=data)).raise_for_status().json()
+                assert r == (await c.post(url + "/assign", json=data)).raise_for_status().json()
+                item = await current(c, r["id"], {"succeeded"})
+                assert not item["shared"] and jobs == [1]
+                run = (await c.get("/runs/" + item["run"])).raise_for_status().json()
+                assert run["attachments"] == ["selected.md"]
+                assert "[input] selected-marker" in run["result"]["conclusion"]
+                assert "私有分析" not in (await c.get(path(g) + "/posts")).text
+            data["request_id"] = key()
+            assert (await c.post(url + "/assign", json=data)).status_code == 409
+
+
+async def test_small_summary_window_keeps_original_segments(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from agentscope.message import TextBlock
+    from test_core_runs import answer
+
+    from super_agent.context_meter import Route
+    from super_agent.demo_model import DemoModel
+
+    original = "开头证据" + "甲" * 2010 + "中间证据" + "乙" * 2300 + "尚未实测"
+
+    async def model(self, model_name, messages, **kwargs):
+        return answer(TextBlock(text=original))
+
+    monkeypatch.setattr(DemoModel, "_call_api", model)
+    cfg = Settings(group_mode="on", data_dir=tmp_path)
+    async with running(cfg) as (_, c):
+        g = await make(c)
+        p = await send(c, g, "总结")
+        (t,) = await wait(c, g, p, ["completed"])
+        url = "/workbench/posts/" + p["post_id"]
+        monkeypatch.setattr(Route, "of", lambda *a: SimpleNamespace(cap=32))
+        await post(
+            c, url + "/summary", revision=1, member_id=t["member_id"], required=[t["member_id"]]
+        )
+        rows = await wait(c, g, p, ["completed"] * 2)
+        text = next(r for r in rows if r.get("kind") == "summary")["text"]
+        assert all(
+            m in text for m in [t["id"], "开头证据", "中间证据", "尚未实测", "未生成综合判断"]
+        )
+    async with running(cfg) as (_, c):
+        route = url + "/evidence/" + t["id"]
+        assert (await c.get(route, params={"version": 1})).status_code == 409
+        parts = [
+            (await c.get(route, params={"version": t["version"], "offset": offset}))
+            .raise_for_status()
+            .json()
+            for offset in (0, 4000)
+        ]
+        assert "".join(p["text"] for p in parts) == original
+
+
+async def test_two_windows_original_offsets_and_stale_review(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from agentscope.message import TextBlock
+    from sqlalchemy import update
+    from test_core_runs import answer
+
+    from super_agent.context_meter import Route
+    from super_agent.demo_model import DemoModel
+    from super_agent.groups.store import turns as operations
+
+    original = "开头证据" + "甲" * 2800 + "中间证据" + "乙" * 2800 + "尚未实测"
+    seen = []
+    markers = ("开头证据", "中间证据", "尚未实测")
+
+    async def model(self, model_name, messages, **kwargs):
+        data = json.loads(messages[-1].get_content_blocks("text")[0].text)
+        if "evidence" not in data:
+            return answer(TextBlock(text=original))
+        (report,) = data["evidence"]
+        seen.append(report)
+        if len(seen) == 2:
+            assert model_name == "demo-small"
+        assert all(
+            original[q["start"] : q["end"]] == q["text"] and marker in q["text"]
+            for q, marker in zip(report["quotes"], markers, strict=True)
+        )
+        if len(seen) == 3:
+            async with app.state.engine.begin() as conn:
+                await conn.execute(
+                    update(operations).filter_by(id=source["id"]).values(text="tampered")
+                )
+        return answer(TextBlock(text="引用 " + " ".join(markers)))
+
+    monkeypatch.setattr(DemoModel, "_call_api", model)
+    cfg = Settings(group_mode="on", data_dir=tmp_path)
+    async with running(cfg) as (app, c):
+        g = await make(c)
+        p = await send(c, g, "核查")
+        (source,) = await wait(c, g, p, ["completed"])
+        url = "/workbench/posts/" + p["post_id"]
+        for i, size in enumerate((2900, 1700)):
+            if i:
+                g["members"][i]["model"]["model"] = "demo-small"
+                g = await edit(c, g)
+            monkeypatch.setattr(Route, "of", lambda *a, cap=size: SimpleNamespace(cap=cap))
+            body = {
+                "revision": g["revision"],
+                "member_id": g["members"][i]["id"],
+                "required": [source["member_id"]],
+            }
+            await asyncio.gather(*(post(c, url + "/summary", **body) for _ in range(3)))
+            rows = await wait(c, g, p, ["completed"] * (i + 2))
+            summary = next(
+                t
+                for t in rows
+                if t.get("kind") == "summary" and t["member_id"] == body["member_id"]
+            )
+            assert summary["text"].startswith("引用 开头证据 中间证据 尚未实测")
+            assert summary["omitted"][source["id"]] == seen[i]["omitted"]
+        assert len(seen) == 2 and seen[0]["digest"] == seen[1]["digest"]
+        assert len(seen[0]["quotes"][0]["text"]) > len(seen[1]["quotes"][0]["text"])
+    async with running(cfg) as (app, c):
+        route = url + "/evidence/" + source["id"]
+        result = await c.get(route, params={"version": source["version"], "offset": 4000})
+        assert result.json()["text"] == original[4000:]
+        await post(
+            c,
+            url + "/summary",
+            revision=g["revision"],
+            member_id=g["members"][2]["id"],
+            required=[source["member_id"]],
+        )
+        rows = await wait(c, g, p, ["completed"] * 3 + ["failed"])
+        failed = next(t for t in rows if t["state"] == "failed")
+        assert failed["error"] == "source_changed" and not failed["text"]

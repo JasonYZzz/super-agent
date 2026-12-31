@@ -144,6 +144,8 @@ async def test_verified_invitation_and_explicit_files(tmp_path, local_jwks, monk
     cfg = Settings(
         group_mode="on",
         group_sharing=True,
+        multi_bot_mode="on",
+        multi_bot_knowledge=True,
         data_dir=tmp_path,
         oidc_issuer="https://id.test",
         oidc_jwks_url=url,
@@ -196,6 +198,29 @@ async def test_verified_invitation_and_explicit_files(tmp_path, local_jwks, monk
         ).status_code == 403
         f = (await c.post(path(g) + "/assets", files={"file": ("ok.md", b"authorized")})).json()
         p = await send(c, g, "selected", [f["id"]])
+        decisions = path(g) + "/decisions"
+        for text, source, scope in [
+            ("private", p, "internal"),
+            ("old", old, "guests"),
+            ("authorized", p, "guests"),
+        ]:
+            item = await post(
+                c,
+                decisions,
+                revision=1,
+                topic=text,
+                text=text,
+                post=source["post_id"],
+                visibility=scope,
+            )
+            await post(c, decisions + "/" + item["id"], version=1, action="approve")
+        as_user(c, "guest", "b")
+        assert (await c.get(url + "/decisions")).status_code == 404
+        as_user(c, "guest")
+        assert [d["text"] for d in (await c.get(url + "/decisions")).raise_for_status().json()] == [
+            "authorized"
+        ]
+        as_user(c, "owner")
         copy = await post(c, share, version=3, post_id=p["post_id"], files=[f["id"]])
         dl = url + "/files/" + copy["id"] + "/" + f["id"]
         as_user(c, "guest")
@@ -231,6 +256,7 @@ async def test_verified_invitation_and_explicit_files(tmp_path, local_jwks, monk
         assert any(e["turn_state"] == "revoked" for e in await history(c, l["id"]))
     async with running(cfg) as (_, c):
         as_user(c, "guest")
+        assert (await c.get(url + "/decisions")).status_code == 403
         assert (await c.get(dl)).status_code == 403
         assert (await c.get(url + "/messages")).status_code == 403
         assert (await c.post(url + "/decision", json=args)).status_code == 403
@@ -802,3 +828,101 @@ async def test_webhook_signed_ingress_and_lost_outbox_receipt(tmp_path, monkeypa
         await process_channels(app.state.core_runs, time.time() + 91)
         assert (await history(c, lid))[0]["state"] == "unknown"
         assert not await post(c, url + "/claim")
+
+
+async def test_device_rotation_scope_and_inflight_cancel(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+
+    from super_agent.identity import Identity
+
+    cfg = Settings(
+        group_mode="on",
+        group_remote=True,
+        multi_bot_device_tokens=True,
+        multi_bot_projects=True,
+        multi_bot_mode="on",
+        data_dir=tmp_path,
+    )
+    async with running(cfg) as (_, c):
+        g = await make(c, mode="mentions")
+        p = await send(c, g, "讨论")
+        peer = {"device": key(), "bot": key(), "home": key(), "protocol": 1}
+        secret = key()
+        pair = await post(
+            c,
+            path(g) + "/devices",
+            revision=1,
+            member_id=g["members"][0]["id"],
+            name="临时设备",
+            **peer,
+            proof=hashlib.sha256(secret.encode()).hexdigest(),
+        )
+        url = BASE + "/devices/" + pair["id"]
+        c.headers["X-Pair-Key"] = secret
+        (await c.post(url + "/poll", json=peer)).raise_for_status()
+        token = (await c.post(url + "/rotate", json={"version": 2})).raise_for_status()
+        assert token.headers["cache-control"] == "no-store"
+        assert (await c.post(url + "/poll", json=peer)).status_code == 403
+        c.headers["X-Pair-Key"] = token.json()["key"]
+        data = {
+            "devices": [pair["id"]],
+            "post_id": p["post_id"],
+            "revision": 1,
+            "text": "请核对",
+            "request_id": key(),
+        }
+        target = path(g) + "/remote/"
+        data["preview"] = (await post(c, target + "preview", **data))["preview"]
+        await post(c, target + "send", **data)
+
+        async def reject(self, request):
+            raise HTTPException(401)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(Identity, "authenticate", reject)
+            # Enable bearer-mode checks on the live boundary without making a network request.
+            from super_agent.boundary import ServiceBoundary
+
+            boundary = c._transport.app.middleware_stack
+            while not isinstance(boundary, ServiceBoundary):
+                boundary = boundary.app
+            mp.setattr(boundary.identity, "keys", object())
+            (q,) = (await c.post(url + "/poll", json=peer)).raise_for_status().json()["questions"]
+            assert (await c.get("/runs")).status_code == 401
+            assert (await c.post(url + "/rotate", json={"version": 3})).status_code == 401
+        renewed = (await c.post(url + "/rotate", json={"version": 3})).raise_for_status().json()
+        assert (await c.post(url + "/poll", json=peer)).status_code == 403
+        assert (await history(c, pair["id"]))[0]["state"] == "cancel_unconfirmed"
+        c.headers["X-Pair-Key"] = renewed["key"]
+        assert not (await c.post(url + "/poll", json=peer)).json()["questions"]
+        assert (
+            await c.post(
+                url + "/answer/" + q["id"],
+                json={**peer, "receipt": q["receipt"], "decision": "answer", "text": "late"},
+            )
+        ).status_code == 409
+        project = (await c.post("/projects", json={"name": "mirror"})).json()["id"]
+        rotated = (
+            (
+                await c.post(
+                    url + "/rotate", json={"version": 4, "project_id": project, "actions": ["poll"]}
+                )
+            )
+            .raise_for_status()
+            .json()
+        )
+        c.headers["X-Pair-Key"] = rotated["key"]
+        assert (await c.post(target + "preview", json=data)).status_code == 403
+        data.update(project_id=project, request_id=key())
+        data["preview"] = (await post(c, target + "preview", **data))["preview"]
+        await post(c, target + "send", **data)
+        (q,) = (await c.post(url + "/poll", json=peer)).raise_for_status().json()["questions"]
+        assert q["project_id"] == project and not q["can_answer"]
+        assert (
+            await c.post(
+                url + "/answer/" + q["id"],
+                json={**peer, "receipt": q["receipt"], "decision": "answer", "text": "late"},
+            )
+        ).status_code == 403
+        (await c.patch("/projects/" + project, json={"archived": True})).raise_for_status()
+        assert (await c.post(url + "/poll", json=peer)).status_code == 404
